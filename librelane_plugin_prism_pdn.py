@@ -424,3 +424,63 @@ _netgen.json = _types.SimpleNamespace(
     loads=_loads_repairing_escapes, load=_json.load, dumps=_json.dumps, dump=_json.dump,
     JSONDecodeError=_json.JSONDecodeError,
 )
+
+
+# ---- the IHP SRAM macros' LEFs without the obstruction band between the
+# segments of their power pin columns (trim_sram_lef.py has the why).  A
+# master's obstructions cannot be edited in the database, so the flow gives
+# each such macro a trimmed copy of its LEF, written into the run directory,
+# before the first step reads the LEFs; the PIN sections are byte-identical.
+import dataclasses  # noqa: E402
+import importlib.util  # noqa: E402
+
+from librelane.flows import Flow  # noqa: E402
+from librelane.flows.classic import Classic  # noqa: E402
+from librelane.logging import info  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("trim_sram_lef", os.path.join(HERE, "trim_sram_lef.py"))
+trim_sram_lef = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(trim_sram_lef)
+
+
+@Flow.factory.register()
+class SramClassic(Classic):
+    """LibreLane's Classic flow, with every macro LEF that has an obstruction
+    standing in for a gap between two segments of a power pin column (the IHP
+    SRAMs' Metal4 band between VDD! and VDDARRAY!) replaced by a trimmed copy in
+    <run dir>/trimmed_lef/.  Select it with "flow": "SramClassic" in the config's
+    meta object; everything else is Classic, including meta.substituting_steps."""
+
+    def run(self, initial_state, **kwargs):
+        from librelane.common import Path
+
+        layer = self.config.get("EXTEND_STRIPES_LAYER") or "Metal4"
+        out_dir = os.path.join(self.run_dir, "trimmed_lef")
+        macros = dict(self.config.get("MACROS") or {})
+        changed = False
+        for name, macro in list(macros.items()):
+            lefs = []
+            for lef in macro.lef:
+                with open(lef) as f:
+                    text = f.read()
+                trimmed, report = trim_sram_lef.trim(text, layer)
+                if trimmed == text:
+                    lefs.append(lef)
+                    continue
+                os.makedirs(out_dir, exist_ok=True)
+                out = os.path.join(out_dir, os.path.basename(str(lef)))
+                with open(out, "w") as f:
+                    f.write(trimmed)
+                info(f"[SramClassic] {name}: {report[0].split(': ', 1)[1]}; using {out}")
+                for line in report[1:]:
+                    info(f"[SramClassic]     {line}")
+                lefs.append(Path(out))
+                changed = True
+            if changed:
+                macros[name] = dataclasses.replace(macro, lef=lefs)
+        if changed:
+            self.config = self.config.copy(MACROS=macros)
+            if getattr(self, "config_resolved_path", None):
+                with open(self.config_resolved_path, "w") as f:
+                    f.write(self.config.dumps())
+        return super().run(initial_state, **kwargs)

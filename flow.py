@@ -10,24 +10,26 @@ src/config.json and the tile template (see Makefile / run_flow.sh).
 (tt_tool.py --harden); the step is inserted there by the plugin module and
 meta.substituting_steps instead of this file.
 
-    python3 flow.py [run-tag]      inside the LibreLane nix shell, PDK_ROOT set
+    python3 flow.py [run-tag] [merged-config.json]   inside the LibreLane nix shell (or the
+    LibreLane Docker image), PDK_ROOT set; the config defaults to src/config_merged.json
 """
 import os
 import sys
 
-from librelane.flows.classic import Classic
 from librelane.steps import OpenROAD, Yosys
 
 # The steps live in the LibreLane plugin module so the stock Tiny Tapeout
 # harden (python -m librelane from the repo root) picks them up too; see
 # librelane_plugin_prism_pdn.py and meta.substituting_steps in src/config.json.
-from librelane_plugin_prism_pdn import ExtendPowerStripes, SwapMacroCells
+from librelane_plugin_prism_pdn import ExtendPowerStripes, SramClassic, SwapMacroCells
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-class ProjectFlow(Classic):
-    Steps = list(Classic.Steps)
+class ProjectFlow(SramClassic):
+    # SramClassic = Classic with the IHP SRAM LEFs' obstruction band trimmed
+    # (librelane_plugin_prism_pdn.py, trim_sram_lef.py)
+    Steps = list(SramClassic.Steps)
     Steps.insert(Steps.index(Yosys.Synthesis) + 1, SwapMacroCells)
     Steps.insert(Steps.index(OpenROAD.GeneratePDN) + 1, ExtendPowerStripes)
 
@@ -40,6 +42,8 @@ def main():
     # root (plain relative paths such as macros/...), run dir runs/<tag>.
     os.chdir(HERE)
     tag = sys.argv[1] if len(sys.argv) > 1 else "wokwi"
+    # optional second argument: the merged config to run (default src/config_merged.json)
+    config = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(HERE, "src", "config_merged.json")
     # The full CMOS5L KLayout deck for local sign-off, when it is installed
     # here (tools/drc_deck.py); the config's own deck otherwise.
     sys.path.insert(0, os.path.join(HERE, "tools"))
@@ -50,7 +54,7 @@ def main():
             return []
 
     flow = ProjectFlow(
-        os.path.join(HERE, "src", "config_merged.json"),
+        config,
         design_dir=os.path.join(HERE, "src"),
         pdk_root=os.environ["PDK_ROOT"],
         pdk="ihp-sg13cmos5l",

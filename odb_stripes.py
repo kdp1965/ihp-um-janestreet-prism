@@ -38,6 +38,70 @@ def is_sram(master):
     return master.findMTerm("VDD!") is not None and master.findMTerm("VSS!") is not None
 
 
+def check_obstructed_stripes(block, layer):
+    """Report every stripe on the stripe layer that crosses a hard macro's LEF
+    obstruction on that layer, and return the crossings over non-SRAM macros.
+
+    An obstruction is macro metal the abstract does not name, so a tile stripe
+    over it shorts the tile's power to that net - netgen LVS cannot see it (the
+    macro is a placeholder cell there) and neither could OpenROAD's IR-drop
+    analysis before 26Q4.  From 26Q4 (LibreLane 3.1.0.dev6 and later) the
+    IR-drop step checks the power shapes against every master obstruction
+    minus the master's pins and reports each crossing as a short (PSM-0043,
+    then PSM-0069 and the step fails).
+
+    The IHP SRAM LEFs carry one such obstruction with NO metal under it: the
+    Metal4 band between the VDD! and VDDARRAY! segments of every array column
+    (the GDS is empty there; the band only stands in for the gap).  A stripe
+    feeding both segments crosses it by design, so SRAM crossings are only a
+    warning here; the SramClassic flow (trim_sram_lef.py) gives the flow a LEF
+    copy without the band, which also satisfies the IR-drop check."""
+    name = layer.getName()
+    stripes = []
+    for net in block.getNets():
+        if net.getSigType() not in ("POWER", "GROUND"):
+            continue
+        for swire in net.getSWires():
+            for b in swire.getWires():
+                lyr = b.getTechLayer()
+                if lyr is not None and lyr.getName() == name:
+                    stripes.append((net.getName(), b.xMin(), b.yMin(), b.xMax(), b.yMax()))
+    real, sram = [], collections.Counter()
+    for inst in block.getInsts():
+        master = inst.getMaster()
+        if not master.isBlock():
+            continue
+        ib = inst.getBBox()
+        ox, oy, h = ib.xMin(), ib.yMin(), master.getHeight()
+        flipped = inst.getOrient() == "MX"
+        for box in master.getObstructions():
+            lyr = box.getTechLayer()
+            if lyr is None or lyr.getName() != name:
+                continue
+            tx0, tx1 = ox + box.xMin(), ox + box.xMax()
+            if flipped:
+                ty0, ty1 = oy + h - box.yMax(), oy + h - box.yMin()
+            else:
+                ty0, ty1 = oy + box.yMin(), oy + box.yMax()
+            for (nn, sx0, sy0, sx1, sy1) in stripes:
+                if sx0 < tx1 and sx1 > tx0 and sy0 < ty1 and sy1 > ty0:
+                    if is_sram(master):
+                        sram[master.getName()] += 1
+                    else:
+                        real.append((nn, inst.getName(), max(sx0, tx0), max(sy0, ty0), min(sx1, tx1), min(sy1, ty1)))
+    dbu = block.getDefUnits()
+    for (nn, iname, x0, y0, x1, y1) in real:
+        print(f"[WARNING] {nn} stripe crosses a {name} obstruction of {iname} at "
+              f"({x0/dbu:.3f}, {y0/dbu:.3f}) - ({x1/dbu:.3f}, {y1/dbu:.3f}) um: a short to the macro's internal metal")
+    for mname, n in sram.items():
+        print(f"[WARNING] {n} stripe crossing(s) over the {name} obstruction band of {mname}: no metal under it, "
+              "but OpenROAD 26Q4 (LibreLane >= 3.1.0.dev6) reports each as a short in the IR-drop step; "
+              "harden with the SramClassic flow (meta.flow), which trims the band from the LEF (trim_sram_lef.py)")
+    if not real and not sram:
+        print(f"[INFO] no power stripe crosses a macro obstruction on {name}")
+    return real
+
+
 @click.command()
 @click.option("--layer", default="Metal4", help="Vertical PDN layer of the tile")
 @click.option("--sram-layer", default=None, help="Layer of the IHP SRAM's power columns when it is not the tile's stripe layer "
@@ -169,6 +233,32 @@ def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin
                         rail_sets[-1][3][nn].append((ox + box.xMin(), ox + box.xMax()))
     for nn in sram_cols:
         sram_cols[nn] = sorted(set(sram_cols[nn]))
+
+    # Every hard macro's obstruction boxes on the stripe layer, in tile
+    # coordinates.  An obstruction is metal the abstract does not name (a
+    # CFGMEM's internal Metal4 jog, say): a stripe drawn over one shorts the
+    # tile's power to that net.  pdngen keeps clear of them; so must the
+    # stripes this step draws or extends.  (The IHP SRAMs' Metal4 band
+    # between the VDD! and VDDARRAY! segments is an obstruction with no metal
+    # under it; the SramClassic flow trims it from the LEF.)
+    macro_obs = []                           # (inst name, x0, y0, x1, y1)
+    for inst in block.getInsts():
+        master = inst.getMaster()
+        if not master.isBlock():
+            continue
+        ib = inst.getBBox()
+        ox, oy, h = ib.xMin(), ib.yMin(), master.getHeight()
+        flipped = inst.getOrient() == "MX"
+        for box in master.getObstructions():
+            lyr = box.getTechLayer()
+            if lyr is None or lyr.getName() != layer:
+                continue
+            if flipped:
+                y0, y1 = oy + h - box.yMax(), oy + h - box.yMin()
+            else:
+                y0, y1 = oy + box.yMin(), oy + box.yMax()
+            macro_obs.append((inst.getName(), ox + box.xMin(), y0, ox + box.xMax(), y1))
+    print(f"[INFO] {len(macro_obs)} macro obstruction boxes on {layer}: no stripe is drawn or extended across one")
     clearance = int(clearance_um * dbu)      # spacing on the stripe layer (0.24 um for a 2.1 um Metal4 wire, 1.64 on TopMetal1)
 
     # Macro edges that carry signal pins (x range, y of the edge): no rail via
@@ -250,6 +340,15 @@ def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin
     def clear_of_pins(x0, x1):
         return all(x1 + clearance <= px0 or x0 - clearance >= px1 for (px0, px1) in pin_xs)
 
+    def clear_of_obstructions(x0, x1, y0=None, y1=None):
+        """No macro obstruction on the stripe layer within the stripe's
+        [x0, x1] (plus clearance) and, when given, its [y0, y1]."""
+        return not any(
+            ox1 + clearance > x0 and ox0 - clearance < x1
+            and (y0 is None or (oy1 > y0 and oy0 < y1))
+            for (_, ox0, oy0, ox1, oy1) in macro_obs
+        )
+
     full_tol = int(1.0 * dbu)
 
     def is_full(b):
@@ -306,6 +405,15 @@ def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin
                 if not (on_sram_column(x0, x1, net_name) and clear_of_rails(x0, x1, net_name) and clear_of_pins(x0, x1)):
                     print(f"[WARNING] {net_name}: partial-height stripe at x={cx/dbu:.2f} um is blocked from running "
                           f"full height; the Tiny Tapeout pin check will reject its pin boxes")
+                    continue
+                if not clear_of_obstructions(x0, x1):
+                    # pdngen cut this stripe around a macro's obstruction (metal
+                    # of some internal net): the pieces stay as they are, fed
+                    # through the row rails they cross; only their pin boxes go
+                    blockers = sorted({n for (n, ox0, oy0, ox1, oy1) in macro_obs if ox1 + clearance > x0 and ox0 - clearance < x1})
+                    print(f"[WARNING] {net_name}: partial-height stripe at x={cx/dbu:.2f} um stays in {len(sb)} pieces: "
+                          f"a full-height stripe would cross a {layer} obstruction of {', '.join(blockers)} "
+                          "(no power rail there; the macro's internal metal would be shorted)")
                     continue
                 for b in sb:
                     odb.dbSBox_destroy(b)
@@ -721,6 +829,14 @@ def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin
                                 stacks += 1
             print(f"[INFO] {net_name}: {stacks} via stacks from the {layer} stripes down to the SRAM {sram_layer} columns")
         tidy(net_name, swire, bpin, rails)
+
+    # ---- sign-off: no stripe may cross a macro obstruction on the stripe layer
+    crossings = check_obstructed_stripes(block, m)
+    if crossings:
+        raise click.ClickException(
+            f"{len(crossings)} power stripe crossing(s) over {layer} obstructions of a non-SRAM macro: "
+            "the tile's power would short the macro's internal metal (see the warnings above)"
+        )
 
 
 if __name__ == "__main__":
