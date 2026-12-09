@@ -105,6 +105,19 @@ timing repair's table ended at -2.1 ns with 503 endpoints for this run:
 that table tracks the slow corner, not the typ sign-off, and is not a
 reason to kill a run.
 
+Re-hardened 2026-12-09 as `runs/art_fix` (`src/config_merged_art_fix.json`,
+the same recipe on the same LibreLane 3.0.2) after OpenROAD 26Q4's power-grid
+check found four real VGND shorts in the art_up GDS: the stripe step had
+bridged the partial VGND stripe at x 1543.29 over the top-right CFGMEM's
+Metal4 obstruction.  The fixed step (`odb_stripes.py`) leaves that stripe in
+three pieces and never draws or extends a stripe across a macro obstruction.
+Same draw (72332 cells, Metal3 94.27 % / overflow 16302), DRT 0 at pass 44,
+KLayout 0 on the full deck, LVS 0, antenna 0; `check_power_grid` on the final
+DEF: all VPWR and VGND shapes connected.  Timing at the sign-off settings now
+in `src/config.json` (14.5 ns, 5 % derate: LibreLane up to 3.0.6 never
+applied the derate, an integer division): typ setup +0.206, typ hold +0.192,
+fast hold +0.026.  Promoted to `local_build/`.
+
 ## The corner, for the record
 
 Die 1724.16 x 710.64 um.  The top-right CFGMEM_IHP16 sits at x 1346.39
