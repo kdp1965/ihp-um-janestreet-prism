@@ -20,7 +20,7 @@
 // payload, CRC16), or NAK when it is empty.
 //
 // Transmit: NRZI through J / K state pairs, count1 half-bit timer,
-// stuffing from count2.  Sync / ACK / NAK come from the constant table
+// stuffing from count2.  Sync / ACK / NAK come from the CONST register
 // (K0 = 0x80, K1 = 0xD2, K2 = 0x5A; K3 = address, unused in v1), bytes
 // from FIFO B.  TX phase: F1 = handshake pending (F2: 0 = ACK, 1 = NAK),
 // F1 = 0 & F2 = 1 = FIFO bytes, F1 = F2 = 0 = EOP next; F0 mirrors the

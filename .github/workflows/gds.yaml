@@ -94,18 +94,41 @@ jobs:
           cp tt_submission/*.oas gh-pages/tinytapeout.oas
           cp -r site/. gh-pages/
 
+      # A name per attempt: a re-run keeps the earlier attempts' artifacts.
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: 'gh-pages'
+          name: github-pages-${{ github.run_attempt }}
+
+      # The Pages deployment often fails with "No artifacts named ... were found"
+      # when it runs straight after the upload, before the new artifact is
+      # listed: wait, and retry once (the same fix as ttgf26c-um-pettit-glyph).
+      - name: Wait for the artifact to be listed
+        run: sleep 30
 
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+      - name: Wait before the retry
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 90
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
       - name: Display preview in workflow summary
         run: |
-          PAGE_URL=$(echo "${{ steps.deployment.outputs.page_url }}" | sed -e 's/\/$//')
+          PAGE_URL="${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}"
+          PAGE_URL=$(echo "$PAGE_URL" | sed -e 's/\/$//')
           PDK=$(jq -r '.PDK' tt_submission/pdk.json)
           cat << EOF >> $GITHUB_STEP_SUMMARY
           # Site
