@@ -24,6 +24,16 @@
 //               'T' and the n bytes read on MISO.  n up to 1024: a page
 //               program (02 + address + 256 bytes) or a 1020-byte read
 //               (03 + address + 1020 dummies) is one datagram
+//    B oe b1..bn  bit-bang the eight uio pins while the bus is held, for
+//               what single SPI cannot do (the quad address phase that
+//               puts the flash into continuous read, the PSRAM selects on
+//               uio[6] / uio[7]): oe is the output-enable mask for the
+//               whole command, each following byte is the pin state for
+//               one step of two clocks.  Answered with 'B', the pins as
+//               they were before the first step, then the pins sampled at
+//               the end of each step.  The bus goes back to its idle state
+//               (all selects high, SCLK low) when the command ends.  Added
+//               for TinyQV 2026-12-10; not in the LISA original
 //
 // Every other datagram is answered with the 20-byte status below, type
 // S; an event is the same with type E.  Little-endian throughout.
@@ -71,7 +81,13 @@ module prism_eth_app
    output reg           spi_cs_n,
    output reg           spi_sclk,
    output reg           spi_mosi,
-   input  wire          spi_miso
+   input  wire          spi_miso,
+
+   // the B command: the eight uio pins driven directly
+   output wire          raw_act,
+   output reg  [7:0]    raw_out,
+   output reg  [7:0]    raw_oe,
+   input  wire [7:0]    bus_in
 );
 
    localparam [3:0]  VERSION = 4'd3;
@@ -128,10 +144,12 @@ module prism_eth_app
    reg  [1:0]     t_div;
    reg  [7:0]     t_sh;            // the byte going out
    reg  [7:0]     t_in;            // the byte coming in
-   reg  [1:0]     t_state;
+   reg  [2:0]     t_state;
+   reg            t_raw;           // the transaction is a B (bit-bang), else a T
    reg            reply_t;         // the reply owed is a T (else a status)
    reg  [22:0]    own_us;          // microseconds since the last X or T
-   localparam [1:0] T_IDLE = 2'd0, T_LOW = 2'd1, T_HIGH = 2'd2, T_END = 2'd3;
+   localparam [2:0] T_IDLE = 3'd0, T_LOW = 3'd1, T_HIGH = 3'd2, T_END = 3'd3, T_RAW = 3'd4;
+   assign raw_act = t_busy && t_raw;
 
    wire [7:0]     cmd_now = udp_rx_first ? udp_rx_byte : cmd;
    wire [7:0]     flags   = {VERSION, 1'b0, spi_own, chip_rst, subscribed};
@@ -139,7 +157,7 @@ module prism_eth_app
    wire [10:0]    t_rd    = udp_tx_idx - 11'd1;
 
    assign udp_tx_len  = reply_t ? tlen + 11'd1 : 11'd20;
-   assign udp_tx_byte = reply_t ? (udp_tx_idx == 11'd0 ? 8'h54 : rbuf[t_rd[9:0]]) :
+   assign udp_tx_byte = reply_t ? (udp_tx_idx == 11'd0 ? (t_raw ? 8'h42 : 8'h54) : rbuf[t_rd[9:0]]) :
                         udp_tx_idx < 11'd20 ? tx_vec[udp_tx_idx[4:0] * 8 +: 8] : 8'h00;
 
    always @(posedge clk or negedge rst_n)
@@ -161,6 +179,7 @@ module prism_eth_app
          tlen         <= 11'h0;
          t_go         <= 1'b0;
          reply_t      <= 1'b0;
+         t_raw        <= 1'b0;
          spi_own      <= 1'b0;
          own_us       <= 23'h0;
       end
@@ -193,7 +212,7 @@ module prism_eth_app
                   if (argn == 3'd5 && cmd == 8'h49)             // I: this byte completes the six
                      host_reg <= {udp_rx_byte, arg[47:8]};
                end
-               if (cmd == 8'h54 && tcnt != 11'd1024)           // T: the bytes to send
+               if ((cmd == 8'h54 || cmd == 8'h42) && tcnt != 11'd1024)   // T, B: the bytes to send
                begin
                   tbuf[tcnt[9:0]] <= udp_rx_byte;
                   tcnt <= tcnt + 1'b1;
@@ -220,10 +239,11 @@ module prism_eth_app
                      own_us  <= 23'h0;
                   end
                   8'h59: if (!t_busy) spi_own <= 1'b0;          // Y: give it back
-                  8'h54:                                        // T
-                     if (spi_own && !t_busy && !udp_rx_first)
+                  8'h54, 8'h42:                                 // T, B
+                     if (spi_own && !t_busy && !t_done && !udp_rx_first)
                      begin
                         tlen   <= tcnt + 1'b1;                  // this byte included
+                        t_raw  <= cmd_now == 8'h42;
                         t_go   <= 1'b1;
                         own_us <= 23'h0;
                         reply  <= 1'b0;                         // the T reply comes when it is done
@@ -276,6 +296,8 @@ module prism_eth_app
          t_idx    <= 11'h0;
          t_bit    <= 3'h0;
          t_div    <= 2'h0;
+         raw_out  <= 8'hff;
+         raw_oe   <= 8'h00;
       end
       else
       begin
@@ -292,6 +314,30 @@ module prism_eth_app
                   t_div    <= 2'h0;
                   t_sh     <= tbuf[0];
                   t_state  <= T_LOW;
+                  if (t_raw)                         // B: the mask, the pins as they are, then the steps
+                  begin
+                     spi_cs_n <= 1'b1;
+                     raw_oe   <= 8'h00;
+                     raw_out  <= 8'hff;
+                     rbuf[0]  <= bus_in;
+                     t_idx    <= 11'd1;
+                     t_state  <= tlen == 11'd1 ? T_END : T_RAW;
+                  end
+               end
+            end
+
+            T_RAW:                                   // one byte on the pins for SPI_HALF clocks
+            begin
+               raw_oe  <= tbuf[0];
+               raw_out <= tbuf[t_idx[9:0]];
+               t_div   <= t_div + 1'b1;
+               if (t_div == SPI_HALF - 1)
+               begin
+                  t_div <= 2'h0;
+                  rbuf[t_idx[9:0]] <= bus_in;
+                  t_idx <= t_idx + 1'b1;
+                  if (t_idx + 1'b1 == tlen)
+                     t_state <= T_END;
                end
             end
 
@@ -338,8 +384,10 @@ module prism_eth_app
                   spi_cs_n <= 1'b1;
                   t_busy   <= 1'b0;
                   t_state  <= T_IDLE;
+                  raw_oe   <= 8'h00;
                end
             end
+            default: t_state <= T_IDLE;
          endcase
       end
    end

@@ -4,7 +4,8 @@
 //   JA   ui_in    (pins 1-4, 7-10 = bits 0-7, as the Tiny Tapeout demo board);
 //                 the host can override bits over Ethernet (the I command)
 //   JB   uo_out
-//   JC   uio      the Tiny Tapeout QSPI Pmod: flash and two PSRAMs
+//   JC   uio      the Tiny Tapeout QSPI Pmod: flash and two PSRAMs; in reset the
+//                 wrapper drives TinyQV's read-latency straps on it
 //   USB-UART      TinyQV's UART: rx ANDed with ui_in[7] (both idle high),
 //                 uo_out[0] drives tx
 //   RESET button  reset, held 65536 clocks after release and after the MMCM locks
@@ -104,10 +105,21 @@ module prism_arty
    wire        spi_own, spi_cs_n, spi_sclk, spi_mosi;
    wire        eth_rx_act, eth_accepted, eth_tx_act;
 
-   // The chip: in reset while the bridge holds the flash bus
+   // The chip: in reset while the bridge holds the flash bus, and four
+   // clocks more so the reset-time straps below are on the pins first
    reg         chip_rst_n = 1'b0;
+   reg  [3:0]  rel        = 4'h0;
    always @(posedge clk)
-      chip_rst_n <= rst_n & ~spi_own;
+   begin
+      rel        <= {rel[2:0], rst_n & ~spi_own};
+      chip_rst_n <= (&rel) & rst_n & ~spi_own;
+   end
+
+   // TinyQV takes its QSPI read latency from SD2, SD1, SD0 (uio[4], [2],
+   // [1]) on every clock in reset: 1 is "data on the next SPI clock" (the
+   // normal setting, and this board's: no Tiny Tapeout mux in the way), 2 and
+   // 3 add half SPI clocks.  Host register byte 2 sets it; 0 means 1.
+   wire [2:0]  latency = host_reg[18:16] == 3'd0 ? 3'd1 : host_reg[18:16];
 
    wire [7:0]  ui_pins = {ja[7] & uart_txd_in, ja[6:0]};
    wire [7:0]  ui_in   = (ui_pins & ~host_reg[15:8]) | (host_reg[7:0] & host_reg[15:8]);
@@ -129,14 +141,21 @@ module prism_arty
 
    // JC: the chip's uio, or the bridge's SPI master while it holds the bus
    // (CS uio[0], MOSI uio[1], MISO uio[2], SCLK uio[3]; uio[7:4] high)
+   // or a B command's pins; in reset with the bus free, the latency straps
+   // and every select high
+   wire        raw_act;
+   wire [7:0]  raw_out, raw_oe;
    wire [7:0]  spi_drive = {4'b1111, spi_sclk, 1'b1, spi_mosi, spi_cs_n};
    wire [7:0]  spi_oe    = 8'b1111_1011;
+   wire [7:0]  strap_drive = {2'b11, 1'b1, latency[2], 1'b0, latency[1], latency[0], 1'b1};
+   wire [7:0]  jc_out = spi_own ? (raw_act ? raw_out : spi_drive) : chip_rst_n ? uio_out : strap_drive;
+   wire [7:0]  jc_oe  = spi_own ? (raw_act ? raw_oe  : spi_oe)    : chip_rst_n ? uio_oe  : 8'hff;
 
    genvar i;
    generate
       for (i = 0; i < 8; i = i + 1)
       begin : UIO
-         assign jc[i] = spi_own ? (spi_oe[i] ? spi_drive[i] : 1'bz) : (uio_oe[i] ? uio_out[i] : 1'bz);
+         assign jc[i] = jc_oe[i] ? jc_out[i] : 1'bz;
       end
    endgenerate
 
@@ -164,6 +183,10 @@ module prism_arty
       .spi_sclk   ( spi_sclk     ),
       .spi_mosi   ( spi_mosi     ),
       .spi_miso   ( jc[2]        ),
+      .raw_act    ( raw_act      ),
+      .raw_out    ( raw_out      ),
+      .raw_oe     ( raw_oe       ),
+      .bus_in     ( jc           ),
       .rx_act     ( eth_rx_act   ),
       .accepted   ( eth_accepted ),
       .tx_act     ( eth_tx_act   )

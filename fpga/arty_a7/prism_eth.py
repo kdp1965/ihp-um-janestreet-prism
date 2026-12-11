@@ -11,7 +11,7 @@
     io.flash_read(0x10000, 64)
 
 Command line: prism_eth.py [host] read | ui <hexvalue> <hexmask> | watch [quiet seconds] | ping
-               | reset | flash id | flash read <hexaddr> <n> | flash erase <hexaddr>
+               | reset | run [latency] | flash id | flash read <hexaddr> <n> | flash erase <hexaddr>
                | flash write <file> [hexbase] | flash release
 
 Protocol (prism_eth_app.v): a command byte, I with six little-endian bytes
@@ -19,7 +19,10 @@ Protocol (prism_eth_app.v): a command byte, I with six little-endian bytes
 is answered with the 20-byte status; E is the same for a change of the pins
 after S.  X takes the QSPI Pmod's flash bus (the chip is held in reset), Y
 gives it back (the chip restarts), T <bytes> is one SPI transaction answered
-with T and the bytes read."""
+with T and the bytes read, B <oe> <bytes> bit-bangs the uio pins.  `run` puts
+the PSRAMs into QPI mode and the flash into continuous quad read, as TinyQV
+expects, and restarts the chip; `flash write` leaves the flash in plain SPI,
+so `run` comes after it."""
 import os
 import socket
 import struct
@@ -73,7 +76,7 @@ class PrismEth:
         and a status answering a T while the bridge still holds the bus means
         the T was refused as busy - sent again after a moment.  A status with
         the bus not held means it was never taken, or timed out (2 s quiet)."""
-        want = len(payload) - 1 if kind == b'T' else None
+        want = len(payload) - 1 if kind in (b'T', b'B') else None
         self.drain()
         for attempt in range(self.retries):
             self.sock.sendto(payload, self.addr)
@@ -82,7 +85,7 @@ class PrismEth:
                     data, src = self.sock.recvfrom(2048)
                     if not data:
                         continue
-                    if data[0] == ord('T') and kind == b'T':
+                    if data[0] == kind[0] and kind in (b'T', b'B'):
                         if len(data) - 1 == want:
                             return data[1:]
                         if self.trace:
@@ -90,7 +93,7 @@ class PrismEth:
                         continue
                     if data[0] == ord('S') and len(data) >= 20:
                         st = self.parse(data)
-                        if kind != b'T':
+                        if kind not in (b'T', b'B'):
                             return st
                         if not st.flags & 4:
                             raise RuntimeError('the bridge does not hold the flash bus (flash_take first)')
@@ -109,9 +112,16 @@ class PrismEth:
 
     def inputs(self, value):
         return self.request(b'I' + (value & 0xffffffffffff).to_bytes(6, 'little'))
+    host = 0            # the host register as last written: ui value, ui mask, latency
     def ui_override(self, value=0, mask=0):
         """ui_in bits with a 1 in mask come from value instead of Pmod JA"""
-        return self.inputs((value & 0xff) | ((mask & 0xff) << 8))
+        self.host = (self.host & ~0xffff) | (value & 0xff) | ((mask & 0xff) << 8)
+        return self.inputs(self.host)
+    def latency(self, n=1):
+        """TinyQV's QSPI read latency (1 to 3), strapped onto SD2..SD0 while
+        the chip is in reset: takes effect at the next restart"""
+        self.host = (self.host & ~0xff0000) | ((n & 7) << 16)
+        return self.inputs(self.host)
     def reset(self):
         """restart the chip: take the flash bus and give it straight back"""
         self.flash_take()
@@ -138,6 +148,45 @@ class PrismEth:
         bytes read on MISO back (up to 1024)"""
         return self.request(b'T' + bytes(data), kind=b'T')
 
+    # ------------------------------------------------ the uio pins, bit-banged
+    @staticmethod
+    def pins(sd=0xc, sck=0, cs=1, ra=1, rb=1):
+        """a uio byte: bit 0 flash CS, 1 SD0, 2 SD1, 3 SCK, 4 SD2, 5 SD3, 6 RAM A
+        CS, 7 RAM B CS (sd = SD3..SD0; the default keeps HOLD# and WP# high)"""
+        return (cs | ((sd & 1) << 1) | (((sd >> 1) & 1) << 2) | (sck << 3) | (((sd >> 2) & 1) << 4) |
+                (((sd >> 3) & 1) << 5) | (ra << 6) | (rb << 7))
+    def bitbang(self, steps, oe=0xff):
+        """drive the uio pins through the steps (two clocks each) with the bus
+        held; returns the pins before the first step and after each"""
+        return self.request(b'B' + bytes([oe]) + bytes(steps), kind=b'B')
+    def _clock(self, nibbles, **sel):
+        out = []
+        for n in nibbles:
+            out += [self.pins(n, 0, **sel), self.pins(n, 1, **sel)]
+        return out
+    def _frame(self, body, **sel):
+        return [self.pins()] + body + [self.pins(0xc, 0, **sel), self.pins()]     # idle, the clocks, SCK low, select high
+    def tinyqv_setup(self):
+        """what TinyQV expects of the QSPI Pmod when it leaves reset (the demo
+        board's RP2040 does this; run_tinyqv.py in the TinyQV tree): both
+        PSRAMs in QPI mode (35h) and the flash in continuous quad read (EBh,
+        address 0, mode bits A0h).  The bus must be held."""
+        self.spi(b'\xff\xff')                           # the flash out of continuous read, if it was in it
+        serial = lambda byte: [0xc | ((byte >> (7 - i)) & 1) for i in range(8)]     # on SD0, HOLD# / WP# high
+        for sel in ({'ra': 0}, {'rb': 0}):
+            self.bitbang(self._frame(self._clock([0xf, 0x5], **sel), **sel))       # out of QPI, if it was in it
+            self.bitbang(self._frame(self._clock(serial(0x35), **sel), **sel))     # into QPI
+        body = self._clock(serial(0xeb) + [0] * 6 + [0xa, 0x0] + [0xf] * 4, cs=0)
+        self.bitbang(self._frame(body, cs=0))
+    def run(self, latency=None):
+        """set the QSPI Pmod up for TinyQV and restart the chip"""
+        if latency is not None:
+            self.latency(latency)
+        self.flash_take()
+        try:
+            self.tinyqv_setup()
+        finally:
+            self.flash_release()
     def flash_id(self):
         return self.spi(b'\x9f\0\0\0')[1:4]
 
@@ -303,6 +352,9 @@ def main(argv):
         st = io.ui_override(int(args[1], 16), int(args[2], 16) if len(args) > 2 else 0xff)
     elif cmd == 'reset':
         st = io.reset()
+    elif cmd == 'run':
+        io.run(int(args[1]) if len(args) > 1 else None)
+        st = io.read()
     elif cmd == 'ping':
         t = time.time()
         for _ in range(100):

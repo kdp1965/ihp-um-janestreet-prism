@@ -31,6 +31,10 @@ module eth_prism
    output wire          spi_sclk,
    output wire          spi_mosi,
    input  wire          spi_miso,
+   output wire          raw_act,        // a B command drives the uio pins directly
+   output wire [7:0]    raw_out,
+   output wire [7:0]    raw_oe,
+   input  wire [7:0]    bus_in,
 
    output wire          rx_act,         // pulses: any frame, one for us, one sent
    output wire          accepted,
@@ -150,7 +154,11 @@ module eth_prism
       .spi_cs_n        ( spi_cs_n        ),
       .spi_sclk        ( spi_sclk        ),
       .spi_mosi        ( spi_mosi        ),
-      .spi_miso        ( spi_miso        )
+      .spi_miso        ( spi_miso        ),
+      .raw_act         ( raw_act         ),
+      .raw_out         ( raw_out         ),
+      .raw_oe          ( raw_oe          ),
+      .bus_in          ( bus_in          )
    );
 
 endmodule
