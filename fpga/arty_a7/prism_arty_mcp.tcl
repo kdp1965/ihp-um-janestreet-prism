@@ -15,8 +15,21 @@ proc mcp2 {what objs} {
 }
 set P i_chip/i_peripherals
 mcp2 "cfg_fractured" [get_nets -quiet $P/i_prism/i_prism/cfg_fractured]
-mcp2 "cfgmem loader nets" [get_nets -quiet [list $P/cfgmem_addr_sel $P/cfgmem_byp_lo $P/cfgmem_byp_hi \
-   "$P/cfgmem_addr[0]" "$P/cfgmem_addr[1]" "$P/cfgmem_addr[2]" "$P/cfgmem_addr[3]"]]
-set di [get_pins -quiet -hierarchical -filter {NAME =~ *cfgmem_*/Di0[*]}]
-puts "prism_arty_mcp: CFGMEM Di0 pins: [llength $di]"
-if {[llength $di]} { set_false_path -through $di }
+
+# The loader's select, bypass and host row address: on the Vivado netlist the
+# nets keep their names only inside cfgmem_periph, so the exception starts at
+# the registers themselves (the same paths: everything they launch).
+set ld [get_cells -quiet [list $P/i_cfgmem/cfgmem_addr_sel_reg $P/i_cfgmem/cfgmem_byp_lo_reg \
+   $P/i_cfgmem/cfgmem_byp_hi_reg "$P/i_cfgmem/cfgmem_addr_reg[*]"]]
+puts "prism_arty_mcp: cfgmem loader registers: [llength $ld] (7 expected)"
+if {[llength $ld]} {
+   set_multicycle_path -setup 2 -from $ld
+   set_multicycle_path -hold  1 -from $ld
+}
+
+# The CFGMEM programming chain: data into the configuration latches is not
+# timed (base.sdc's false path through the macros' Di0 pins; here the macros
+# are 4096 LDCE cells and the path ends at their D pins)
+set lat [get_cells -quiet -hierarchical -filter {REF_NAME == LDCE && NAME =~ *cfgmem_*/cfgmem_reg*}]
+puts "prism_arty_mcp: CFGMEM latches: [llength $lat] (4096 expected)"
+if {[llength $lat]} { set_false_path -to [get_pins -of_objects $lat -filter {REF_PIN_NAME == D}] }

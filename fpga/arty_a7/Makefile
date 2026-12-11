@@ -5,9 +5,10 @@
 #   make lint       Verilator lint (no Vivado)
 #   make synth      synthesis only: build/util_synth.rpt, timing_synth.rpt
 #   make bit        place, route, build/prism_arty.bit
+#   make prog       program the Arty on this machine's USB (volatile)
 # From the Mac (no Vivado here): copy src/ and this directory to $(HOST)
 # and run there.
-#   make remote-synth | remote-bit | remote-log | remote-reports
+#   make remote-synth | remote-bit | remote-prog | remote-log | remote-reports
 VIVADO     ?= vivado
 PART       ?= xc7a35ticsg324-1L
 CLK_MHZ    ?= 60          # 60 (the Ethernet chroma), 64 (info.yaml), 50, 40, 32
@@ -41,6 +42,13 @@ remote-sync: sources.f
 remote-synth remote-bit: remote-sync
 	ssh $(HOST) 'source $(SETTINGS) && make -C $(REMOTE_DIR)/fpga/arty_a7 $(subst remote-,,$@) PART=$(PART) CLK_MHZ=$(CLK_MHZ)'
 
+prog:
+	$(VIVADO) -mode batch -nojournal -nolog -source program.tcl
+
+remote-prog:
+	rsync -a program.tcl Makefile $(HOST):$(REMOTE_DIR)/fpga/arty_a7/
+	ssh $(HOST) 'source $(SETTINGS) && make -C $(REMOTE_DIR)/fpga/arty_a7 prog'
+
 remote-log:
 	ssh $(HOST) 'tail -30 $(REMOTE_DIR)/fpga/arty_a7/build/vivado.log'
 
@@ -51,4 +59,4 @@ remote-reports:
 clean:
 	rm -rf build .Xil sources.f vivado*.jou vivado*.log
 
-.PHONY: lint synth bit remote-sync remote-synth remote-bit remote-log remote-reports clean
+.PHONY: lint synth bit prog remote-prog remote-sync remote-synth remote-bit remote-log remote-reports clean
