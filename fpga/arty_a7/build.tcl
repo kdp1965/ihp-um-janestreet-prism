@@ -4,7 +4,7 @@
 # estimate (build/util_synth.rpt, timing_synth.rpt); "bit" goes on to
 # place, route and build/prism_arty.bit.
 set part [expr {$argc > 0 ? [lindex $argv 0] : "xc7a35ticsg324-1L"}]
-set mhz  [expr {$argc > 1 ? [lindex $argv 1] : 64}]
+set mhz  [expr {$argc > 1 ? [lindex $argv 1] : 60}]
 set mode [expr {$argc > 2 ? [lindex $argv 2] : "synth"}]
 set here [file dirname [file normalize [info script]]]
 set csrc [file normalize $here/../../src]
@@ -42,7 +42,8 @@ foreach f $sources {
 }
 read_verilog -sv [list $src/user_peripherals/cfgmem/cfgmem.v $src/user_peripherals/cfgmem/cfgmem_left.v \
    $src/user_peripherals/cfgmem/cfgmem_left_sram.v]
-read_verilog -sv [list $here/tinyqv_fpga.v $here/fpga_sram.v $here/prism_arty_clk.v $here/prism_arty.v]
+read_verilog -sv [list $here/tinyqv_fpga.v $here/fpga_sram.v $here/prism_arty_clk.v \
+   $here/eth_crc32_byte.v $here/eth_mii_mac.v $here/eth_ipstack.v $here/prism_eth_app.v $here/eth_prism.v $here/prism_arty.v]
 read_xdc $here/prism_arty.xdc
 
 # SIM: the PRISM files' behavioural latch branches; SYNTH_FPGA: the shard
@@ -50,6 +51,7 @@ read_xdc $here/prism_arty.xdc
 synth_design -top prism_arty -part $part -include_dirs $src -generic CLK_MHZ=$mhz \
    -verilog_define SIM -verilog_define SYNTH_FPGA -verilog_define PRISM_SRAM_AW=9 -verilog_define PRISM_SRAM_FIFO=2
 write_checkpoint -force $out/post_synth.dcp
+source $here/prism_arty_mcp.tcl
 report_utilization -file $out/util_synth.rpt
 report_utilization -hierarchical -hierarchical_depth 4 -file $out/util_synth_hier.rpt
 report_timing_summary -file $out/timing_synth.rpt
@@ -58,11 +60,13 @@ puts "prism_arty: post-synthesis estimate at $mhz MHz: worst setup slack $s ns"
 if {$mode eq "synth"} { exit }
 
 opt_design
-place_design
-phys_opt_design
-route_design
+place_design -directive ExtraTimingOpt
+phys_opt_design -directive AggressiveExplore
+route_design -directive Explore
+phys_opt_design -directive AggressiveExplore
 write_checkpoint -force $out/post_route.dcp
 report_timing_summary -file $out/timing.rpt
+report_timing -max_paths 10 -nworst 1 -file $out/timing_paths.rpt
 report_utilization -hierarchical -file $out/util.rpt
 report_drc -file $out/drc.rpt
 write_bitstream -force $out/prism_arty.bit
