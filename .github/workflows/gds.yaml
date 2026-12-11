@@ -18,13 +18,14 @@ jobs:
         run: echo "TOP_MODULE=$(yq '.project.top_module' info.yaml)" >> "$GITHUB_OUTPUT"
 
       # Publish the locally hardened views in local_build/ instead of running
-      # LibreLane on the runner.  The cmos5l branch of the action is the one to
-      # use: it writes tt_submission/pdk.json, which the precheck and gate level
-      # jobs below read (PDK = ihp-sg13cmos5l makes both skip ciel and run
-      # install_sg13cmos5l.sh), and it converts the GDS to OASIS.  tools-repo /
-      # tools-ref are the 8x4 cmos5l tree the action renders the preview with.
+      # LibreLane on the runner.  TRIAL (2026-12-10): the ttihp27a release of the
+      # action, as the Jane Street competition FAQ asks ("Use the latest ttihp27a
+      # release of the action"), with the upstream tt-support-tools main, which
+      # now carries the 8x4 CMOS5L tile.  Before: custom_gds@ihp-cmos5l and
+      # precheck@ihp-cmos5l with tools kdp1965/tt-support-tools@cmos-8x4, and
+      # gl_test from kdp1965/tt-gds-action@ihp-cmos5l-fix.
       - name: Create and publish the GDS artifact
-        uses: TinyTapeout/tt-gds-action/custom_gds@ihp-cmos5l
+        uses: TinyTapeout/tt-gds-action/custom_gds@ttihp27a
         with:
           pdk: ihp-sg13cmos5l
           top_module: ${{ steps.top_module.outputs.TOP_MODULE }}
@@ -33,18 +34,13 @@ jobs:
           # the unpowered netlist: the gate level job simulates this against
           # the PDK cell models, which carry no supply ports on CMOS5L
           verilog_path: local_build/nl/${{ steps.top_module.outputs.TOP_MODULE }}.nl.v
-          tools-repo: kdp1965/tt-support-tools
-          tools-ref: cmos-8x4
 
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
     steps:
       - name: Run Tiny Tapeout Precheck
-        uses: TinyTapeout/tt-gds-action/precheck@ihp-cmos5l
-        with:
-          tools-repo: kdp1965/tt-support-tools
-          tools-ref: cmos-8x4
+        uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
 
   gl_test:
     needs: gds
@@ -56,7 +52,7 @@ jobs:
           submodules: recursive
 
       - name: GL test
-        uses: kdp1965/tt-gds-action/gl_test@ihp-cmos5l-fix
+        uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
 
   # The GitHub Pages site.  The steps are the TT viewer action's
   # (TinyTapeout/tt-gds-action/viewer@ihp-cmos5l) written out, minus its
