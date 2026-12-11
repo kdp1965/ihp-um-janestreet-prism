@@ -22,8 +22,8 @@ jobs:
       # action, as the Jane Street competition FAQ asks ("Use the latest ttihp27a
       # release of the action"), with the upstream tt-support-tools main, which
       # now carries the 8x4 CMOS5L tile.  Before: custom_gds@ihp-cmos5l and
-      # precheck@ihp-cmos5l with tools kdp1965/tt-support-tools@cmos-8x4, and
-      # gl_test from kdp1965/tt-gds-action@ihp-cmos5l-fix.
+      # precheck@ihp-cmos5l with tools kdp1965/tt-support-tools@cmos-8x4.  The
+      # gate level job stays on the fork (see there).
       - name: Create and publish the GDS artifact
         uses: TinyTapeout/tt-gds-action/custom_gds@ttihp27a
         with:
@@ -52,7 +52,11 @@ jobs:
           submodules: recursive
 
       - name: GL test
-        uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
+        # The fork, not gl_test@ttihp27a: custom_gds writes a pdk.json with only
+        # the PDK name, upstream gl_test reads PDK_VERSION from it, gets "null"
+        # and ciel fails (trial run 48720043545, 2026-12-10).  The fork installs
+        # the CMOS5L PDK with install_sg13cmos5l.sh instead.
+        uses: kdp1965/tt-gds-action/gl_test@ihp-cmos5l-fix
 
   # The GitHub Pages site.  The steps are the TT viewer action's
   # (TinyTapeout/tt-gds-action/viewer@ihp-cmos5l) written out, minus its
