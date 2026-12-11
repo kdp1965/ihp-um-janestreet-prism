@@ -132,6 +132,24 @@ class PrismEth:
         chroma's TXD looped to its RXD inside the FPGA"""
         self.host = (self.host & ~0x100000) | (0x100000 if on else 0)
         return self.inputs(self.host)
+    inject_tag = 0
+    def inject_load(self, frames):
+        """load line frames (each the bytes on the wire: preamble, SFD, frame,
+        FCS) into the bridge's frame generator (eth_inject.v, 2048 bytes)"""
+        pairs = []
+        for f in frames:
+            for k, b in enumerate(f):
+                pairs += [1 if k == len(f) - 1 else 0, b]
+        if len(pairs) > 4096:
+            raise ValueError('%d line bytes, the generator holds 2048' % (len(pairs) // 2))
+        for off in range(0, len(pairs), 800):
+            a = off // 2
+            self.request(b'J\x00' + bytes([a & 0xff, a >> 8]) + bytes(pairs[off:off + 800]))
+    def inject_fire(self, half=3, gap=576):
+        """play the loaded frames once on ui_in[3] (with eth_loopback on):
+        half clocks per half bit, gap clocks low after each frame"""
+        PrismEth.inject_tag = (PrismEth.inject_tag + 1) & 0xff or 1
+        return self.request(b'J\x01' + bytes([PrismEth.inject_tag, half, gap & 0xff, gap >> 8]))
     def reset(self):
         """restart the chip: take the flash bus and give it straight back"""
         self.flash_take()

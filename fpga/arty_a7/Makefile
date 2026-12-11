@@ -26,7 +26,7 @@ synth bit: sources.f
 # Verilator lint of the wrapper, the bridge and the chip as the FPGA build
 # reads them (no Vivado needed)
 SKIP = tinyQV/cpu/latch_reg.v tinyQV/cpu/register.v tinyQV/cpu/counter.v tinyQV/cpu/time.v user_peripherals/prism/sram_2048x32_bb.v
-ARTY = tinyqv_fpga.v fpga_sram.v prism_arty_clk.v eth_crc32_byte.v eth_mii_mac.v eth_ipstack.v prism_eth_app.v eth_prism.v prism_arty.v
+ARTY = tinyqv_fpga.v fpga_sram.v prism_arty_clk.v eth_crc32_byte.v eth_mii_mac.v eth_ipstack.v prism_eth_app.v eth_inject.v eth_prism.v prism_arty.v
 CFGM = cfgmem.v cfgmem_left.v cfgmem_left_sram.v
 lint: sources.f
 	verilator --lint-only -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-COMBDLY -Wno-TIMESCALEMOD -Wno-UNOPTFLAT \

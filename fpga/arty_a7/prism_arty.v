@@ -125,7 +125,8 @@ module prism_arty
    wire [7:0]  ui_ovr  = (ui_pins & ~host_reg[15:8]) | (host_reg[7:0] & host_reg[15:8]);
    // host_reg[20]: the 10BASE-T loopback of test/test_ethloop_verify.py inside
    // the FPGA: TXD (uo_out[1]) while TX_EN (uo_out[2]), else idle low, on ui_in[3]
-   wire [7:0]  ui_in   = host_reg[20] ? {ui_ovr[7:4], uo_out[2] & uo_out[1], ui_ovr[2:0]} : ui_ovr;
+   wire        inject_rxd;      // the bridge's frame generator (eth_inject.v), low when idle
+   wire [7:0]  ui_in   = host_reg[20] ? {ui_ovr[7:4], (uo_out[2] & uo_out[1]) | inject_rxd, ui_ovr[2:0]} : ui_ovr;
    wire [7:0]  uo_out;
    wire [7:0]  uio_out;
    wire [7:0]  uio_oe;
@@ -181,6 +182,7 @@ module prism_arty
       .host_reg   ( host_reg     ),
       .pins       ( pins         ),
       .chip_rst   ( ~chip_rst_n  ),
+      .inject_rxd ( inject_rxd   ),
       .spi_own    ( spi_own      ),
       .spi_cs_n   ( spi_cs_n     ),
       .spi_sclk   ( spi_sclk     ),

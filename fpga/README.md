@@ -80,7 +80,11 @@ board is cabled to) flashes a program over Ethernet, restarts TinyQV and
 prints its output.  `debug` switches the USB-UART to the debug UART
 (`uo_out[6]`, 3.75 Mbaud at 60 MHz; host register bit 19); `loop` adds the
 10BASE-T loopback inside the FPGA (`ui_in[3]` = `uo_out[1]` while
-`uo_out[2]`; bit 20).  At 60 MHz, build at -2.16 ns:
+`uo_out[2]`; bit 20) and the frame generator: `eth_inject.v` in the bridge
+plays line bytes the host loaded (`J` packets: `inject_load`, `inject_fire`
+in `prism_eth.py`) onto `ui_in[3]`, Manchester coded, and `board_test.py`
+fires the ring test's three frames (the second with a wrong FCS) when the
+program prints "ETH INJECT".  At 60 MHz, build at -2.26 ns:
 
 | program | mode | result |
 |---|---|---|
@@ -90,4 +94,4 @@ prints its output.  `debug` switches the USB-UART to the debug UART
 | ethtx_verify | debug | pass=12 fail=0 |
 | sdk_check | debug | pass=51 fail=0 |
 | ethloop_verify | loop | pass=26 fail=0 |
-| ethring_verify | loop | pass=20 fail=10: the ring burst passes; the ten failures are the "ETH INJECT" part, where the simulation bench sends frames into `ui_in[3]` and nothing does on the board |
+| ethring_verify | loop | pass=30 fail=0 (the "ETH INJECT" frames come from the bridge's generator) |

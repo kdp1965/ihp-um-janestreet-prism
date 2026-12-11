@@ -50,7 +50,7 @@ foreach f $sources {
 read_verilog -sv [list $src/user_peripherals/cfgmem/cfgmem.v $src/user_peripherals/cfgmem/cfgmem_left.v \
    $src/user_peripherals/cfgmem/cfgmem_left_sram.v]
 read_verilog -sv [list $here/tinyqv_fpga.v $here/fpga_sram.v $here/prism_arty_clk.v \
-   $here/eth_crc32_byte.v $here/eth_mii_mac.v $here/eth_ipstack.v $here/prism_eth_app.v $here/eth_prism.v $here/prism_arty.v]
+   $here/eth_crc32_byte.v $here/eth_mii_mac.v $here/eth_ipstack.v $here/prism_eth_app.v $here/eth_inject.v $here/eth_prism.v $here/prism_arty.v]
 read_xdc $here/prism_arty.xdc
 
 # SIM: the PRISM files' behavioural latch branches; SYNTH_FPGA: the shard

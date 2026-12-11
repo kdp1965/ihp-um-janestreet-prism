@@ -26,6 +26,7 @@ module eth_prism
    input  wire [47:0]   pins,
    input  wire          chip_rst,
 
+   output wire          inject_rxd,     // eth_inject.v: frames for the chip's ui_in[3]
    output wire          spi_own,        // the bridge holds the QSPI Pmod's flash bus
    output wire          spi_cs_n,
    output wire          spi_sclk,
@@ -159,6 +160,18 @@ module eth_prism
       .raw_out         ( raw_out         ),
       .raw_oe          ( raw_oe          ),
       .bus_in          ( bus_in          )
+   );
+
+   eth_inject inject
+   (
+      .clk           ( clk           ),
+      .rst_n         ( rst_n         ),
+      .udp_rx_strobe ( udp_rx_strobe ),
+      .udp_rx_byte   ( udp_rx_byte   ),
+      .udp_rx_first  ( udp_rx_first  ),
+      .udp_rx_last   ( udp_rx_last   ),
+      .rxd           ( inject_rxd    ),
+      .busy          (               )
    );
 
 endmodule
