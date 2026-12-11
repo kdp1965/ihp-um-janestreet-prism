@@ -122,7 +122,10 @@ module prism_arty
    wire [2:0]  latency = host_reg[18:16] == 3'd0 ? 3'd1 : host_reg[18:16];
 
    wire [7:0]  ui_pins = {ja[7] & uart_txd_in, ja[6:0]};
-   wire [7:0]  ui_in   = (ui_pins & ~host_reg[15:8]) | (host_reg[7:0] & host_reg[15:8]);
+   wire [7:0]  ui_ovr  = (ui_pins & ~host_reg[15:8]) | (host_reg[7:0] & host_reg[15:8]);
+   // host_reg[20]: the 10BASE-T loopback of test/test_ethloop_verify.py inside
+   // the FPGA: TXD (uo_out[1]) while TX_EN (uo_out[2]), else idle low, on ui_in[3]
+   wire [7:0]  ui_in   = host_reg[20] ? {ui_ovr[7:4], uo_out[2] & uo_out[1], ui_ovr[2:0]} : ui_ovr;
    wire [7:0]  uo_out;
    wire [7:0]  uio_out;
    wire [7:0]  uio_oe;
@@ -209,7 +212,9 @@ module prism_arty
    assign led0_b = (act_b != 21'd0) && pwm == 3'd0;
 
    assign jb           = uo_out;
-   assign uart_rxd_out = uo_out[0];
+   // host_reg[19]: the USB-UART listens to TinyQV's debug UART (uo_out[6],
+   // clock / 16 baud: 3.75 Mbaud at 60 MHz) in place of the console on uo_out[0]
+   assign uart_rxd_out = host_reg[19] ? uo_out[6] : uo_out[0];
    assign led          = {~uart_txd_in, ~uo_out[0], ~chip_rst_n, locked};
 endmodule
 `default_nettype wire

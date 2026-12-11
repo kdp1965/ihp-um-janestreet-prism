@@ -120,7 +120,17 @@ class PrismEth:
     def latency(self, n=1):
         """TinyQV's QSPI read latency (1 to 3), strapped onto SD2..SD0 while
         the chip is in reset: takes effect at the next restart"""
-        self.host = (self.host & ~0xff0000) | ((n & 7) << 16)
+        self.host = (self.host & ~0x070000) | ((n & 7) << 16)
+        return self.inputs(self.host)
+    def debug_uart(self, on=True):
+        """the USB-UART carries TinyQV's debug UART (uo_out[6], clock / 16
+        baud) instead of the console on uo_out[0]"""
+        self.host = (self.host & ~0x080000) | (0x080000 if on else 0)
+        return self.inputs(self.host)
+    def eth_loopback(self, on=True):
+        """ui_in[3] = uo_out[1] while uo_out[2], else low: the Ethernet
+        chroma's TXD looped to its RXD inside the FPGA"""
+        self.host = (self.host & ~0x100000) | (0x100000 if on else 0)
         return self.inputs(self.host)
     def reset(self):
         """restart the chip: take the flash bus and give it straight back"""

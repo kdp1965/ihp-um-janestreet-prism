@@ -9,6 +9,13 @@ set mode [expr {$argc > 2 ? [lindex $argv 2] : "synth"}]
 set here [file dirname [file normalize [info script]]]
 set csrc [file normalize $here/../../src]
 set out  $here/build
+# trial knobs (environment): PRISM_OUT build directory, PRISM_SYNTH extra
+# synth_design arguments, PRISM_OPT / PRISM_PLACE directives
+proc envor {n d} { expr {[info exists ::env($n)] ? $::env($n) : $d} }
+set out       [envor PRISM_OUT $out]
+set synth_arg [envor PRISM_SYNTH "-flatten_hierarchy full -directive PerformanceOptimized"]
+set opt_dir   [envor PRISM_OPT ExploreWithRemap]
+set place_dir [envor PRISM_PLACE ExtraNetDelay_high]
 file mkdir $out
 
 # Vivado refuses `input clk` (no net type) under `default_nettype none`,
@@ -48,7 +55,7 @@ read_xdc $here/prism_arty.xdc
 
 # SIM: the PRISM files' behavioural latch branches; SYNTH_FPGA: the shard
 # configuration registers as flops; the SRAM FIFO settings as src/config.json
-synth_design -top prism_arty -part $part -include_dirs $src -generic CLK_MHZ=$mhz \
+synth_design {*}$synth_arg -top prism_arty -part $part -include_dirs $src -generic CLK_MHZ=$mhz \
    -verilog_define SIM -verilog_define SYNTH_FPGA -verilog_define PRISM_SRAM_AW=9 -verilog_define PRISM_SRAM_FIFO=2
 write_checkpoint -force $out/post_synth.dcp
 source $here/prism_arty_mcp.tcl
@@ -59,8 +66,8 @@ set s [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
 puts "prism_arty: post-synthesis estimate at $mhz MHz: worst setup slack $s ns"
 if {$mode eq "synth"} { exit }
 
-opt_design
-place_design -directive ExtraTimingOpt
+opt_design -directive $opt_dir
+place_design -directive $place_dir
 phys_opt_design -directive AggressiveExplore
 route_design -directive Explore
 phys_opt_design -directive AggressiveExplore

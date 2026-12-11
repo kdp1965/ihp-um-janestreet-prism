@@ -21,9 +21,12 @@ What differs from the chip:
   64, 50, 40 or 32.  TinyQV's UART divider is fixed for 115200 baud at
   64 MHz, so at 60 MHz the USB-UART runs at **108108 baud**.
 - Timing: `prism_arty_mcp.tcl` is `src/base.sdc`'s project exceptions on the
-  Vivado netlist.  60 MHz does not close yet: -0.50 ns on one placement,
-  -2.94 ns on the next with almost the same netlist (PRISM datapath counters
-  into the SRAM FIFO's enables, 22 logic levels, three quarters routing).
+  Vivado netlist.  60 MHz does not close at the slow corner (-1L part): -2.0
+  to -2.9 ns over nine builds (`sweep.tcl`, the `PRISM_*` knobs of
+  `build.tcl`), on PRISM's single-cycle path from the datapath counters and
+  shard configuration to the SRAM FIFO's enables, about 22 logic levels,
+  three quarters routing.  The board passes the programs below at 60 MHz at
+  room temperature all the same.
 
 Pins (`prism_arty.v`, `prism_arty.xdc`): JA `ui_in`, JB `uo_out`, JC `uio`
 (the QSPI Pmod), USB-UART = TinyQV's UART (rx ANDed into `ui_in[7]`,
@@ -69,3 +72,22 @@ open the port first, then write the flash and `run`.
 Not done: the LISA bridge's cocotb testbench is not ported; the PSRAMs and
 PRISM are untested on the board; the Pmod's flash held a LISA image, whose
 first 64 KB block is saved on andromeda as `flash_block0_backup.bin`.
+
+## Board tests
+
+`board_test.py <image> [console|debug|loop] [seconds]` (on the machine the
+board is cabled to) flashes a program over Ethernet, restarts TinyQV and
+prints its output.  `debug` switches the USB-UART to the debug UART
+(`uo_out[6]`, 3.75 Mbaud at 60 MHz; host register bit 19); `loop` adds the
+10BASE-T loopback inside the FPGA (`ui_in[3]` = `uo_out[1]` while
+`uo_out[2]`; bit 20).  At 60 MHz, build at -2.16 ns:
+
+| program | mode | result |
+|---|---|---|
+| hello | console | prints |
+| dma_verify | debug | pass=24 fail=0 |
+| txdma_verify | debug | pass=35 fail=0 |
+| ethtx_verify | debug | pass=12 fail=0 |
+| sdk_check | debug | pass=51 fail=0 |
+| ethloop_verify | loop | pass=26 fail=0 |
+| ethring_verify | loop | pass=20 fail=10: the ring burst passes; the ten failures are the "ETH INJECT" part, where the simulation bench sends frames into `ui_in[3]` and nothing does on the board |
