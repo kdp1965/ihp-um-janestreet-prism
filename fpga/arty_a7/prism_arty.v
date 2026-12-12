@@ -3,11 +3,13 @@
 //
 //   JA   ui_in    (pins 1-4, 7-10 = bits 0-7, as the Tiny Tapeout demo board);
 //                 the host can override bits over Ethernet (the I command)
-//   JB   uo_out
+//   JB   uo_out   (a Tiny VGA PMOD here shows the VGA chromas' picture, and
+//                 vga_check.v measures it for the host)
 //   JC   uio      the Tiny Tapeout QSPI Pmod: flash and two PSRAMs; in reset the
 //                 wrapper drives TinyQV's read-latency straps on it
 //   USB-UART      TinyQV's UART: rx ANDed with ui_in[7] (both idle high),
-//                 uo_out[0] drives tx
+//                 tx from the UART itself (as uo_out[0] has it until a
+//                 chroma claims the pin)
 //   RESET button  reset, held 65536 clocks after release and after the MMCM locks
 //   LD4 clock locked, LD5 chip in reset, LD6 uart tx, LD7 uart rx
 //   LD0 (RGB)     Ethernet: red a frame received, green one for us, blue one sent
@@ -165,8 +167,19 @@ module prism_arty
 
    // the pins as the host reads them, through one register (jc is asynchronous)
    reg  [47:0] pins;
+   // host_reg[23:21]: one of the VGA checker's values in the spare 16 bits
+   wire [15:0] vga_q;
+
+   vga_check i_vga_check
+   (
+      .clk ( clk             ),
+      .uo  ( uo_out          ),
+      .sel ( host_reg[23:21] ),
+      .q   ( vga_q           )
+   );
+
    always @(posedge clk)
-      pins <= {16'h0, ui_in, uio_oe, jc, uo_out};
+      pins <= {vga_q, ui_in, uio_oe, jc, uo_out};
 
    eth_prism #( .IP ( ETH_IP ), .TICKS_PER_US ( CLK_MHZ ) ) i_eth
    (
@@ -216,7 +229,10 @@ module prism_arty
    assign jb           = uo_out;
    // host_reg[19]: the USB-UART listens to TinyQV's debug UART (uo_out[6],
    // clock / 16 baud: 3.75 Mbaud at 60 MHz) in place of the console on uo_out[0]
-   assign uart_rxd_out = host_reg[19] ? uo_out[6] : uo_out[0];
+   // The console is the UART's transmit line itself, not uo_out[0], so it
+   // stays up when a chroma claims that pin (the VGA PMOD takes all eight)
+   wire        uart_tx = i_chip.i_peripherals.i_uart.uart_txd;
+   assign uart_rxd_out = host_reg[19] ? uo_out[6] : uart_tx;
    assign led          = {~uart_txd_in, ~uo_out[0], ~chip_rst_n, locked};
 endmodule
 `default_nettype wire
