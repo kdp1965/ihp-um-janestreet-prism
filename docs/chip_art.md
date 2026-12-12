@@ -118,6 +118,24 @@ in `src/config.json` (14.5 ns, 5 % derate: LibreLane up to 3.0.6 never
 applied the derate, an integer division): typ setup +0.206, typ hold +0.192,
 fast hold +0.026.  Promoted to `local_build/`.
 
+Re-hardened 2026-12-12 as `runs/rewind3_d58` (`src/config_merged_rewind3_d58.json`:
+the art_fix recipe with PL_TARGET_DENSITY_PCT 58) for the RTL change of that
+day, the SRAM FIFO's replay by rewind and the TinyQV interrupt fix
+(prism_interface.md 4b.12).  The same anchor table; the new FIFO registers
+are placed freely.  The recipe is at its limit in the channel between the
+two SRAMs: densities 57 and 56 did not route (Metal4 shorts over the SRAMs,
+2233 and 831 in the fourth detailed-routing pass against 31 for this draw
+and 27 for art_fix), and two earlier forms of the RTL that put about 25
+nets through the channel mouth never closed at all.  This draw: 72391
+instances, utilisation 70.24 %, DRT 0, KLayout 0 on the full deck, LVS 0,
+antenna 0, IR drop 0.84 mV.  Timing as run (14 ns, no derate): setup typ
++0.575, fast +1.114, slow -6.446 (informational); hold fast +0.085, typ
++0.259, slow +0.531.  Not repeated for this run: `check_power_grid` and the
+replay at the 14.5 ns / 5 % derate settings.  Gate level (unpowered netlist,
+Icarus, unit delay): `vga_verify` 7 of 7 with every pixel of two frames, the
+interrupt reproducer `test/irq_store_repro` in four cases.  Promoted to
+`local_build/`.
+
 ## The corner, for the record
 
 Die 1724.16 x 710.64 um.  The top-right CFGMEM_IHP16 sits at x 1346.39
