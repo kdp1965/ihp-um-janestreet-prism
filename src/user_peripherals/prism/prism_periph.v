@@ -1105,7 +1105,8 @@ module tqvp_prism
             if (s == SHARDS-1)
             begin : TXD_ROOM
                 assign txd_room = fifo_sram & fifo_dir & (sram_count_v[14*SI +: 14] <= SRAM_BYTES - 14'd32);
-                assign txd_hold = fifo_sram & sram_repush_v[s];
+                // the replay no longer pushes (it rewinds, prism_sram_fifo.v): the tap never waits
+                assign txd_hold = 1'b0;
             end
             assign sram_sel_v[s]          = fifo_sram;
             assign sram_push_v[s]         = f_push;
@@ -1831,7 +1832,9 @@ module tqvp_prism
             assign sram_count_v[14*n +: 14] = sram_cnt;          // zero-extended
             assign trc_full_v[n]            = port_full;
             assign trc_held_v[n]            = trace_own & port_held;
-            prism_sram_fifo #( .AW ( SRAM_AW ) ) i_sram_fifo
+            // replay (CFG3[29]) only in the last SRAM, shard 1's: the FIFO the
+            // TX DMA fills (a shared SRAM is that one too)
+            prism_sram_fifo #( .AW ( SRAM_AW ), .REPLAY ( n == NSRAM-1 ) ) i_sram_fifo
             (
                 .clk          ( clk                    ),
                 .rst_n        ( rst_n                  ),

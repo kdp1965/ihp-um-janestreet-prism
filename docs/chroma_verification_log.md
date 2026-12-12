@@ -1,0 +1,514 @@
+# Chroma verification log
+
+A running record of how each chroma is verified beyond its cocotb tests: on
+the Arty A7 FPGA build, under NuttX, on real peripherals.  Newest entries at
+the bottom of each chroma's section.  Each entry says what was run, what was
+measured, and what was concluded; a conclusion that later turned out wrong
+stays, marked RETRACTED, with a pointer to what replaced it.
+
+## The test set-up
+
+| Piece | What it is |
+|---|---|
+| FPGA | Arty A7-100T, `fpga/arty_a7`, built on the build server (`make bit CLK_MHZ=n`), loaded over JTAG with openocd (volatile: reload after a power cycle) |
+| Memories | the real QSPI Pmod (flash + two PSRAMs) on JC; the bridge sets it up for TinyQV and restarts the chip (`prism_eth.py run`) |
+| Host link | Ethernet bridge at 192.168.1.200 (`prism_eth.py`): flash write, pin status, checker read-back |
+| Console | TinyQV's UART TX tapped inside the FPGA to the USB-UART, so it survives a chroma taking uo_out[0] |
+| Software | NuttX, `janestreet-prism:vga` configuration (tinyqv branch of the nuttx forks), or a bare-metal program from `test/programs` |
+
+How the FPGA build differs from the chip, which matters when a result
+differs from simulation:
+
+- **CFGMEM macros** (the PRISM state tables): the behavioural models in
+  `src/user_peripherals/cfgmem` (`cfgmem.v`, `cfgmem_left.v`,
+  `cfgmem_left_sram.v`), read as they are.  Storage is level-sensitive
+  (`always @*` with write-row enables, a shift down the rows), so Vivado
+  infers real latches (LDCE) for them; the read is combinational
+  (`EN0 ? cfgmem[A0] : 0`, bypass mux).  Same behaviour as the macro, but
+  the latch outputs are not ordinary timing start points.
+- **Shard configuration registers**: flops (`SYNTH_FPGA`) instead of latches.
+- **SRAM FIFO macros**: `fpga_sram.v`, a block RAM with the macro's ports
+  (synchronous write, registered read one clock after `A_REN`).
+- **TinyQV**: `tinyqv_fpga.v` replaces the latch register file and counters
+  with flop versions.
+- **Timing**: the build has never met 60 MHz (see the VGA section).
+
+## Measuring tools
+
+- `fpga/arty_a7/vga_check.v` (in the FPGA top, read with
+  `PrismEth.vga_check()`): per frame, the shortest and longest hsync period
+  in clocks, the line count, the sum of the 6-bit colour over every clock, a
+  16-bit signature of the colour at every clock, and counters of frames and
+  of frames whose signature changed.
+- Diagnostic pictures, each with a known colour sum:
+  all white; a per-row gradient (every line one colour); column bars; one
+  white column swept across (`P0..P159`); one white row swept down
+  (`R0..R119`).  A uniform row hides any error that moves bytes within a
+  line; a single column exposes it.
+- The standalone NuttX simulation bench (iverilog, the chip RTL with the
+  behavioural SRAM and QSPI models): console decoder, typed commands,
+  interrupt trace, and a per-line run-length capture of uo_out.
+- `test/irq_store_repro/` (minimal TinyQV interrupt reproducer judged by the
+  pins, seconds per run at RTL: `run.sh stock|rtl|gl "<instructions>"`).  The
+  first, RTL-probing version of item 3 lived in the session's scratch
+  directory and is not kept.
+
+## VGA (chroma_vga_ln + chroma_vga_px), 160 x 120 RGB222 on the Tiny VGA Pmod
+
+Pmod on Arty JB, mapped to uo_out.  NuttX frame buffer driver
+`tinyqv_vga.c`; the line interrupt is served by a fast handler outside
+NuttX's critical sections (`CONFIG_TINYQV_HIPRI_IRQ`).
+
+### 2026-12-11
+
+1. **Sync timing, 60 MHz: PASS.**  1908 clocks per line (31.45 kHz), 525
+   lines, steady, at boot and under load.
+2. **System hang with the display on: root-caused, worked around.**  Any
+   `ps` hung the board.  Found in RTL simulation: TinyQV accepts an
+   interrupt during the first write of a multi-register store (`sw2`,
+   Zilsd), leaves `data_continue` set, and sits at pc 8 forever
+   (`src/tinyQV/cpu/cpu.v` line 181; same line in upstream TinyQV).  NuttX
+   itself was built without Zilsd, but the toolchain's libgcc 64-bit divide
+   was not.  Workaround: own 64-bit divide routines (`tinyqv_div64.c`), no
+   double floats, and a check that the image has no `sw2 / lw2 / sw4 / lw4`.
+   With it: `ps`, `getprime`, `fb` all run on the board.
+3. **Proposed core fix, reproducer only.**  Adding `!stall_core` to the
+   interrupt-accept condition:
+
+   | loop body | stock core | patched |
+   |---|---|---|
+   | `sw2` | hang after 6 interrupts | 2,000,000 clocks, 5,429 interrupts, no hang |
+   | `lw2; sw2` | hang after 8 | no hang |
+   | `lw2` | no hang | no hang |
+   | `sw; sw` | no hang | no hang |
+
+   Not checked: stored data after an interrupted `sw2`, `sw4`, the core's
+   own regression suite.  The tree is unpatched.
+4. **Picture content on the board, 60 MHz: FAIL.**  Colour bars: sum
+   18,599,220, expected 22,403,304 (83 %).  On a monitor: sync is good, the
+   bars interleave at their edges like comb teeth, the edges slightly
+   slanted.
+5. **Narrowing it down on the board.**
+
+   | picture | result |
+   |---|---|
+   | all white | exact |
+   | per-row gradient | exact |
+   | single white row, swept (111 rows read) | every row exactly 1.000 of expected |
+   | column bars, no frame | 97.8 % (111 per source line short) |
+   | single white column, swept | columns 0-32 show 0.25 of expected; later columns 1.0 to 1.75, in steps of 0.25 |
+   | frame buffer read back by the CPU | correct |
+
+   So: geometry, line sequencing and the frame buffer are right, and no
+   bytes move between lines.  Within a line, the four showings disagree:
+   early bytes are shown in one showing only, later bytes more than four
+   times.  That is the SRAM FIFO's replay path, not the software's data.
+6. **Same image in RTL simulation: PASS.**  Two frames captured clock by
+   clock: every bar 180 clocks, the white frame intact, sum 22,403,304 both
+   frames.  The chip's logic with ideal memories is right; the fault is in
+   what differs on the FPGA.
+7. **FPGA timing.**  The 60 MHz build misses setup by 2.1 ns; the worst
+   paths all end at the read / write enables of the two SRAM FIFO block
+   RAMs (22 logic levels from the PRISM configuration and state through the
+   FSM outputs to the FIFO).  Earlier placement sweeps: -2.3 to -2.7 ns.
+8. **50 MHz build: inconclusive.**  It still misses setup on the same paths
+   (-0.9 ns).  Colour bars 82.7 % of expected, the column sweep the same
+   shape as at 60 MHz.  RETRACTED: "the same error at a different clock
+   rules out timing" - the build did not meet timing either, so it rules
+   nothing out.  A missed read enable in replay would redisplay the previous
+   word of the same line, which fits item 5 (errors stay within a line, a
+   uniform line hides them).
+9. **40 MHz build: meets timing (+0.38 ns), picture still wrong.**  Colour
+   bars 78-82 % of expected, and now changing from frame to frame.  FPGA
+   setup timing is therefore not the cause (items 7 and 8 explain nothing;
+   the 60 MHz violations are real but are a separate matter).
+10. **Single pixel, 40 MHz.**  One white byte in the whole frame buffer,
+    for each of rows 0-15:
+
+    | column | pixel-showings seen (4 expected) |
+    |---|---|
+    | 10 | 1, every row |
+    | 70 | 1 on most rows, 6-7 on some |
+    | 150 | 5-9 |
+
+    On the monitor the pixel appears in several places.  So the effect is
+    per showing, not per source line: one showing is right (presumably the
+    first, straight from the DMA copy), and in the replays early bytes of
+    the line are gone and late bytes appear several times.  Bytes are being
+    duplicated inside FIFO B during replay.
+11. **No-replay variant, 40 MHz: inconclusive.**  Each line fetched and
+    shown once (replay off, count3 limit 0, 120 active lines): 165 lines per
+    frame as expected, but the sum is 52 % and the signature changes every
+    frame.  At 40 MHz a line is 1272 clocks and the handler plus the copy
+    probably cannot keep up with one request per line, so this says nothing
+    about the replay path.
+12. **Simulation of the FPGA's source configuration: running.**  The NuttX
+    bench compiled as Vivado reads the design (`SIM` + `SYNTH_FPGA`,
+    `fpga_sram.v`, `tinyqv_fpga.v`, the behavioural CFGMEMs) instead of the
+    chip configuration of item 6.  If it reproduces the fault, the cause is
+    in those source differences and can be traced; if it is clean, what is
+    left is the real QSPI memories or something only synthesis does
+    (inferred latches, the block RAM mapping).
+
+13. **FPGA-configuration simulation: clean** (two frames, sum 22,403,304).
+    The source differences of the FPGA build are not the cause.
+14. **FIFO B occupancy read by the CPU while the picture runs** (100,000
+    samples per line of output, a busy polling loop):
+
+    | build | min | max | notes |
+    |---|---|---|---|
+    | 40 MHz | 56-65 | 100-132 | never 160 |
+    | 60 MHz, first 100k | 160 | 173 | 98.5 % of samples exactly 160 |
+    | 60 MHz, second | 148 | 161 | |
+    | 60 MHz, third | 105 | 118 | |
+
+    A healthy FIFO holds exactly 160 bytes through the three replays.  On
+    the board it starts at 160 and loses bytes while the CPU is busy.  A
+    ring shorter than a line, popped 160 times, repeats its late bytes:
+    that is item 10.  The picture seen at idle is the damage done during
+    boot.
+15. **Found in the RTL simulation after all: the fault needs CPU load.**
+    The simulation of item 6 went on to type `ps`: frames 0-3 are exact,
+    frame 4 breaks at screen line 296 (source line 65, second showing) and
+    every frame after it stays wrong (sum 18.7 M, the board's 83 %).  At the
+    break the ring holds bytes 32-127, 0-31, 156-159: the copy of line 65
+    was still arriving when its first showing began re-pushing, the two
+    interleaved, and 28 bytes of the copy were lost.  So this is not an FPGA
+    artefact: a late TX DMA copy (late interrupt service, or the copy
+    starved on the QSPI bus) breaks the replay permanently, because nothing
+    ever restores the FIFO to exactly one line.
+    RETRACTED: items 6 and 13's reading that "the chip's logic is right and
+    the fault is in what differs on the FPGA".  Those runs were idle.
+16. **Running:** the same simulation with an event log around the break
+    (interrupt taken / entered / mret, mstatus.MIE, DMA activity, hsync) to
+    see what delayed the copy.
+
+17. **Where the bytes are lost.**  `prism_txdma.v`: the tap pauses in a
+    re-push clock (`fifo_hold`), but the copy engine loads the next PSRAM
+    word on the assumption that the 4-byte word register has drained ("the
+    word register is empty by now").  A paused tap leaves a byte in it and
+    the next word overwrites it.  The header states the assumption; the
+    copy was never meant to overlap a replayed showing.
+18. **RTL prototype (FPGA worktree, uncommitted; the RTL is still open
+    until the competition entry, deadline 2027-01-18).**
+    - `prism_sram_fifo.v`: replay by rewind instead of re-push.  A pop with
+      `repush` high reads the byte and keeps it (read pointer on, count
+      unchanged, so the writer cannot overwrite it); when `repush` falls the
+      read pointer returns to the oldest byte held (`wr_ptr - count`).  A
+      new 12-bit `avail` counter (bytes left to pop) drives `empty`.  Pushes
+      are free at any time and queue behind the line being replayed, so a
+      late copy can no longer mix with it or be lost.
+    - `prism_periph.v`: `txd_hold` tied low (the replay no longer pushes).
+    - `tinyQV/cpu/cpu.v` line 181: `!stall_core` in the interrupt-accept
+      condition (item 3).
+    - No register, chroma or software change: CFG3[29] and cond_out[0] mean
+      what they did.
+    `vga_verify` (cocotb, every pixel of two frames at the 2400-clock line):
+    PASS, 7 of 7 program checks.
+    Not yet run: the rest of the test suite against these changes, the
+    synthesis area delta, a harden.
+19. **Running:** the 60 MHz FPGA build of item 18.
+20. **What delayed the copy (trace of item 16, old RTL, 60 MHz).**  From
+    the request (the hsync before the fourth showing) the copy has 2295
+    clocks until the next line's first showing starts popping.
+
+    | | good request | the one that broke the picture |
+    |---|---|---|
+    | request to handler entry | 3 | 1139 |
+    | handler entry to copy start | 363 | 355 |
+    | copy (five 32-byte bursts) | 919 | 919 |
+    | request to copy done | 1293 | 2421 |
+
+    The 1139 clocks: the request arrived while NuttX's exception exit had
+    interrupts globally off (487 clocks from `csrc mstatus` to `mret`, the
+    register restores from PSRAM), and at the `mret` the UART TX interrupt
+    was also pending and has priority by its lower number, so NuttX's
+    exception entry ran first and kept interrupts off for another 753
+    clocks before re-enabling.  So the copy is not starved on the bus (919
+    clocks, always), the fast handler is not slow (about 360 to start the
+    copy); the two masked windows of the NuttX exception path are each a
+    large part of the 1000 clocks of slack, and together exceed it.
+    Software levers, independent of item 18: shorten the masked windows;
+    request one showing earlier (needs item 18).
+21. **Program regression against item 18** (cocotb, RTL): `vga_verify`,
+    `txdma_verify`, `dma_verify`, `ethtx_verify`, `ethloop_verify`,
+    `ethring_verify`, `cfgmem_verify`, `sdk_check`: all PASS.
+22. **First FPGA build of item 18 (60 MHz, -2.11 ns): NuttX broken.**
+    Sync present, picture black; the plain `nsh` image prints its banner
+    and prompt and then answers nothing.  Not the FIFO: the plain image
+    does not use it.  The `!stall_core` form of the core fix is too broad.
+    `stall_core` is also true whenever no instruction is valid, and the
+    original condition takes interrupts there (after a flush, waiting for
+    the fetch); with the term added the core decodes the next instruction
+    instead, while the parallel `early_branch / is_ret` chain (cpu.v line
+    221, which still sees "interrupt being taken") suppresses the early
+    branch of a `jal` or `ret` decoded in that clock.  This reading is from
+    the source, not yet from a waveform.  The reproducer and the program
+    tests did not catch it: none takes an interrupt at a fetch boundary
+    with a jump next.
+    RETRACTED: item 3's "proposed core fix" in its `!stall_core` form.
+23. **Narrowed core fix.**  `mem_op_busy = instr_valid && (is_store ||
+    is_load) && !no_write_in_progress`; the interrupt-accept condition gets
+    `!mem_op_busy` instead of `!stall_core`, so with no instruction valid
+    the behaviour is the original.  Reproducer: `sw2` and `lw2; sw2` run
+    2,000,000 clocks, 5,429 interrupts, no hang.
+24. **NuttX in simulation on items 18 + 23: PASS.**  Boot, two idle
+    frames, `ps` typed and run to completion: 12 frames, every one sum
+    22,403,304 and identical line for line (the old RTL broke in frame 4 of
+    the same run).
+25. **On the board, 60 MHz build of items 18 + 23 (-2.0 ns): PASS.**
+
+    | check | result |
+    |---|---|
+    | colour bars after boot | sum 22,403,304 of 22,403,304, 1908 clocks, 525 lines |
+    | after `uname`, `free`, `ps` | same sum and signature, no frame changed |
+    | `getprime` in the background, 6.5 s | 0 frames changed |
+    | `fb` example | runs, picture stable afterwards |
+    | picture (`CONFIG_TINYQV_VGA_PICTURE`, 160 x 120 dithered) | sum 17,345,664 of 17,345,664 |
+    | picture under `getprime`, `ps`, `free`, and 20 s later | same sum and signature, no frame changed |
+
+    On the monitor: confirmed by eye for white (item 4's monitor); bars and
+    picture still to be looked at.
+26. **Harden** (main checkout, the three RTL files copied in, uncommitted;
+    the nix shell's LibreLane 3.0.2).
+    - First launch, stopped after global placement and kept as
+      `runs/rewind_noart`: I took the committed `src/config.json` for the
+      recipe.  Its step list has no chip art and no anchored placement, so
+      it is not the submission candidate's recipe (that is `art_fix`,
+      `local_build` commit 14d58cc: Classic flow, Calvin on bare oxide, the
+      vga3 anchor table, 14 ns).
+    - Tag `rewind`: `src/config_merged_art_fix.json` unchanged, so the RTL
+      is the only difference from `art_fix`.
+
+    | | art_fix | rewind |
+    |---|---|---|
+    | synthesis cells / area (um2) | 23,630 / 354,371 | 24,051 / 359,432 (+421, +1.4 %) |
+    | registers pinned by the anchor table | 3531 of 3534 | 3531 of 3560 (26 new ones free, in the two SRAM FIFOs) |
+    | global placement congestion / inflation | 1.2838 / +19.73 % | 1.3034 / +20.18 % |
+
+    `rewind`, continued:
+
+    | | art_fix | rewind |
+    |---|---|---|
+    | global routing overflow (Metal2 / 3 / 4 / total) | 2762 / 16302 / 1166 / 20230 | 2018 / 16647 / 864 / 19529 |
+    | post-GRT timing repair | 193 buffers, 547 resized | 200 buffers, 469 resized |
+    | detailed routing, iterations 1-8 | 45457 20127 18155 5234 1908 964 497 395 | 59627 26436 23934 9659 6036 4428 3824 3458 |
+    | iterations 9-16 | 331 233 117 109 90 75 75 58 | 2925 2548 2385 2342 2287 2238 2132 2118 |
+    | Metal4 shorts in the iteration-8 report | 7 | 2340 |
+
+    Stopped at iteration 17 (`drt_status.py --stop`): frozen.  Of the 216
+    Metal4 violation boxes in the iteration-12 report 212 are the same boxes
+    as in iteration 8.  They are signal nets against the SRAM macros'
+    obstruction and the VPWR / VGND stripes: nets between the channel that
+    lies between the two SRAMs (x 3-420, y 196-340 um, where the FIFO logic
+    is) and the logic to its right (x 490-620), e.g. SRAM[1]'s new
+    `repush_d` flop was placed at x 543 with loads at x 200.  The global
+    router saw no more overflow than in `art_fix`; the detailed router could
+    not get the extra nets through the mouth of that channel.  Verdict: the
+    change as built (replay logic in both SRAM FIFOs, +421 cells, 26 free
+    registers) does not route on this recipe.
+27. **Lighter build.**  `prism_sram_fifo.v` parameter `REPLAY`: the `avail`
+    counter and the rewind exist only in the last SRAM FIFO (shard 1's, the
+    one the TX DMA fills); in the other `repush` is ignored.  A functional
+    reduction: CFG3[29] no longer replays on shard 0 (it did by re-push, for
+    host-pushed data only).  `vga_verify` and `ethloop_verify`: PASS.
+    Harden `rewind2`, same recipe: synthesis 23,804 cells / 356,814 um2
+    (+174 cells, +0.7 % over `art_fix`).  The anchor table pins 3519
+    registers: SRAM[0]'s 12 `cnt` flops lost their names in synthesis (the
+    `avail` alias) and are placed freely, with the 13 new ones.  Running.
+
+    `rewind2` result: stopped at iteration 9, the same failure.
+
+    | | art_fix | rewind | rewind2 |
+    |---|---|---|---|
+    | global placement congestion / inflation | 1.2838 / +19.73 % | 1.3034 / +20.18 % | 1.2817 / +18.84 % |
+    | global routing overflow | 20230 | 19529 | 18130 |
+    | detailed routing, iterations 1-4 | 45457 20127 18155 5234 | 59627 26436 23934 9659 | 55690 24122 22495 8639 |
+    | iterations 5-8 | 1908 964 497 395 | 6036 4428 3824 3458 | 3969 3076 2588 2430 |
+    | Metal4 shorts at iteration 8 | 7 | 2340 | 1923 |
+
+    Lesson: on this tile the global-routing overflow says nothing about
+    this failure; the Metal4 short count in the iteration-4 report does
+    (27 in `art_fix`, 2902 and 2233 in the two that failed).
+28. **Why, from the placements.**  In `art_fix` the FIFO's pointers
+    (`rd_ptr`, `wr_ptr`, the cache) sit inside the channel between the two
+    SRAMs (x 190-360 um) and its byte counter `cnt` outside it by the shard
+    logic (x 525-570).  The first rewind computed the rewind target as
+    `wr_ptr - cnt` and derived `empty` and `same_word` from a second counter
+    kept with `cnt`: a 12-bit bus into the channel for the subtract and its
+    result onto `rd_ptr`, about 25 new nets through the channel's mouth,
+    which had no room for them.  Halving the logic (item 27) did not change
+    that.
+29. **Restructured FIFO** (replaces items 18 and 27's FIFO; `REPLAY` still
+    only in the last SRAM).  Two halves that share two signals:
+    - by the read pointer: `mark`, the read pointer when `repush` rose; the
+      rewind loads it back.  No arithmetic.
+    - by the counter: `kept`, the bytes read and kept; `cnt` is again
+      "bytes left to pop" exactly as in the original (so `empty` and
+      `same_word` are the original logic), the rewind adds `kept` back, and
+      `count = cnt + kept` is what the SRAM holds (host, DMA room, `full`).
+    - crossing: `rewind` and the level of `repush`.
+    Synthesis 23,796 cells / 356,860 um2 (+166 cells, +0.7 %).  All 3531
+    table registers pinned again (the names are the original ones); 24 new
+    registers free.
+30. **Verification of item 29's RTL (with item 23's core fix).**
+
+    | check | result |
+    |---|---|
+    | program tests (cocotb): `vga_verify`, `txdma_verify`, `dma_verify`, `ethtx_verify`, `ethloop_verify`, `ethring_verify`, `cfgmem_verify`, `sdk_check` | all PASS |
+    | NuttX in simulation: boot, two idle frames, `ps` typed | 12 frames, all sum 22,403,304, no line differs |
+    | board, 60 MHz build (-2.27 ns): colour bars at boot, after commands, under `getprime`, after `fb` | PASS, 0 frames changed |
+    | board: picture at boot, under load, 20 s later | 17,345,664 of 17,345,664, same signature |
+
+31. **Harden `rewind3`** (item 29's RTL, the `art_fix` recipe).
+
+    | | art_fix | rewind3 |
+    |---|---|---|
+    | global placement congestion / inflation | 1.2838 / +19.73 % | 1.2626 / +15.35 % |
+    | global routing overflow (Metal2 / 3 / 4 / total) | 2762 / 16302 / 1166 / 20230 | 2983 / 15847 / 1186 / 20016 |
+    | post-GRT timing repair | 193 buffers, 547 resized, 2 hold endpoints | 131 buffers, 361 resized, 31 hold endpoints (7 hold buffers) |
+    | detailed routing, iterations 1-4 | 45457 20127 18155 5234 | 47284 20932 19436 5106 |
+    | Metal4 shorts in the iteration-4 report (of all) | 27 (of 1908) | 466 (of 3020) |
+
+    Between the baseline and the two failures (2233 and 2902 Metal4
+    shorts at this point).  Running.
+32. **Double buffering and an animation (software only, on item 29's
+    bitstream).**
+    - Driver: two frame-buffer pages 16 DMA slots apart (248 virtual
+      lines, pages at lines 0 and 128); the fast line handler takes
+      `g_vga_first` when it wraps from a frame's last line, so a page flip
+      takes effect between frames; `FBIOPAN_DISPLAY` writes it and returns
+      when the handler has taken it.  Handler cost: one load instead of a
+      constant at the wrap, three more instructions per slot boundary.
+    - `apps/examples/vgademo`: three 16 x 16 shaded balls with masks bounce
+      over the arch picture above a 7-row rainbow text scroller; each frame
+      is drawn in the hidden page (restore what that page's last frame
+      drew, draw, pan).
+    - On the board: `vgademo 900` runs at 59.9 frames/s (every frame makes
+      its flip); drawing alone takes 11.9 ms a frame (84 frames/s
+      unsynchronised with `single`), of which the band is 4.8 ms and the
+      balls 7.3 ms.  First version: the band took 8.0 ms (it kept four
+      column bytes and seven colours in stack arrays, a PSRAM read each),
+      15.3 ms a frame, and the double-buffered run averaged 47.9 frames/s
+      (frames alternately making and missing the flip).
+    - Sync timing stays 1908 clocks / 525 lines throughout; the picture is
+      static again after the program ends; `ps` afterwards is normal.
+    - Not verified by measurement: the absence of tearing itself.  The
+      checker's per-frame sum and signature cannot tell a torn frame from
+      a whole one; it follows from where the flip happens, and it is to be
+      looked at on the monitor (`vgademo 900` against `vgademo 900 single`).
+
+33. **Demo: two backdrops, a host-side model, movies.**
+    - `vgademo` now has two backdrops (the arch, a candle) and wipes from
+      one to the other, a line a frame, each time the message has gone
+      round; each page tracks how far its own copy of the wipe has come.
+    - `apps/examples/vgademo/render.py` computes what each frame displays
+      from the same data and rules.  Checked against the board's checker
+      (pixel-byte sum of the frame left on screen = checker sum / 36):
+
+      | run | frame on screen | model | board |
+      |---|---|---|---|
+      | `vgademo 900` (one backdrop) | 899 | 454,795 | 454,795 |
+      | `vgademo 1260` | 1259, the wipe at line 59 | 302,842 | 302,842 |
+      | `vgademo 1400` | 1399, second backdrop | 81,939 | 81,939 |
+      | `vgademo 2600` | 2599, first backdrop again | 454,595 | 454,595 |
+
+    - Frame rate with the wipe: 59.9 frames/s (1260 and 1400 frames).  A
+      first version of the wipe ran at 31.6: the ball restore had taken a
+      seventh argument and a per-row choice of source, which put its loop
+      state on the (PSRAM) stack; split into a five-argument row copy it
+      is back to 11.9 ms a frame.
+    - Movies of the whole sequence (2521 frames, 42 s) in
+      `apps/examples/vgademo/media/`, rendered by the model, not captured.
+    - Board note: opening the USB serial port resets the FPGA design
+      (`ck_rst` is driven by the USB-UART's auto-reset through the jumper
+      by the reset button).  Opening with DTR / RTS inactive does not
+      prevent it on macOS.  A running program can be observed through the
+      Ethernet bridge only, unless the jumper is removed.
+
+34. **Harden results for item 29's RTL** (the `art_fix` recipe, LibreLane
+    3.0.2 from the nix shell).
+
+    | run | change from `art_fix`'s recipe | result |
+    |---|---|---|
+    | `rewind3` | none | first routing pass ended at 32, never closed; stopped by hand after 170 iterations in all |
+    | `rewind3_d56` | PL_TARGET_DENSITY_PCT 56 | 831 Metal4 shorts at iteration 4; stopped by hand at iteration 52 with 272 |
+    | `rewind3_d58` | PL_TARGET_DENSITY_PCT 58 | **clean, RUN EXIT 0** |
+
+    `rewind3`'s residue: six CPU register-file nets from flops pinned in the
+    channel between the SRAMs to muxes placed above the upper SRAM, and one
+    SRAM data-out pin; one instruction-counter bit pinned at (164, 275) with
+    its loads at (430-520, 570) is among the worst nets of every failed run
+    and has the same geometry in `art_fix`.  The anchor table pins 313
+    registers in that channel, 62 of them CPU / TinyQV registers.
+
+    `rewind3_d58` against `art_fix`:
+
+    | | art_fix | rewind3_d58 |
+    |---|---|---|
+    | Metal4 shorts in the iteration-4 report | 27 | 31 |
+    | first routing pass | 0 at iteration 41 | 0 at iteration 49 (2 from iteration 22 to 48, one Metal2 spacing spot) |
+    | after the antenna repairs | 3808 -> 0 in 10, 188 -> 0 in 4 | 9626 -> 0 in 15, 1458 -> 0 in 6 |
+    | routing DRC / KLayout DRC / LVS / antenna nets | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+    | instances / utilization | 72,332 / 69.95 % | 72,391 / 70.24 % |
+    | wire length (um) | 2,591,577 | 2,531,343 |
+    | setup slack, slow corner, 14 ns clock | -6.784 ns (915 endpoints) | -6.446 ns (786) |
+    | setup slack, typical / fast | +0.230 / +0.990 ns | +0.575 / +1.114 ns |
+    | hold slack, fast / typical / slow | +0.084 / +0.256 / +0.550 ns | +0.085 / +0.259 / +0.531 ns |
+    | Magic illegal overlaps (the waived SRAM band stripes) | 60 | 80 |
+    | worst IR drop | 0.44 mV | 0.84 mV |
+
+    Not promoted: `local_build` is still `art_fix`.
+35. **Checks on `rewind3_d58`'s result.**
+    - Illegal overlaps, 80 against 60: the same 20 stripe positions and the
+      same two bands (the SRAM abstract's Metal4 keep-out bar on each SRAM,
+      the waived case of the config's //illegal_overlap note), covering the
+      same extent; Magic reports the upper band as two boxes a stripe here
+      and one in `art_fix`.  Nothing new.
+    - Gate-level `vga_verify` on `final/nl` (unit delay, the PDK's cell
+      models, the CFGMEM netlists, the behavioural SRAMs): PASS, 7 of 7
+      program checks, every pixel of two frames.  12 minutes.
+    - Gate-level interrupt reproducer.  The reproducer of item 3 probed RTL
+      signals; `test/irq_store_repro` judges by the pins (the handler's count on
+      uo_out[5:2], a hang = the flash not selected for 4000 clocks, and with
+      `+pair` the two words of the stored pair checked at the end of every
+      PSRAM A write).  300,000 clocks, 816 pulses each:
+
+      | loop body | stock RTL | patched RTL | netlist |
+      |---|---|---|---|
+      | `sw2` | hang at the first interrupt | 816 taken | 816 taken |
+      | `addi a0; addi a1; sw2` with `+pair` | hang | 816 taken, 975 writes consistent | 816 taken, 975 writes consistent |
+      | `lw2; sw2` | - | 816 taken | 816 taken |
+      | `sw; sw` | 816 taken | - | 816 taken |
+
+      This also closes item 3's open point about the stored data after an
+      interrupted `sw2`.  Still open there: `sw4`, the core's own
+      regression suite.
+    Not done on this netlist: the Tiny Tapeout precheck, the other program
+    tests at gate level, timing-annotated (SDF) simulation.
+
+36. **Promotion of `rewind3_d58` (2026-12-12).**  Before the push: the
+    whole RTL suite the GitHub test job runs (`make` in test/: basic 8,
+    programs 1 + 2, PRISM 44, CFGMEM 1, UART) on the new RTL, 56 of 56.
+    The precheck and the gate-level job run on GitHub with the push.  Not
+    repeated for this run, unlike art_fix: `check_power_grid` on the final
+    DEF, and the timing replay at the 14.5 ns / 5 % derate sign-off
+    settings (the run itself was at 14 ns without derate, like art_fix's).
+
+Open:
+
+- What delayed the copy under load (item 16), and how late it may be.
+  With item 18 a late copy costs at most a wrong showing; the cause still
+  matters for how often.
+- With rewind the next line may arrive during any of the four showings:
+  the line chroma could raise its request at the first showing instead of
+  the fourth (a chroma change, no RTL), tripling the time the copy has.
+- Recovery: the driver must not depend on never being late.  Candidates:
+  flush and reload the FIFO in the vertical blanking every frame; start the
+  copy earlier; the lost-bytes behaviour of the DMA tap when it yields to a
+  re-push (is losing them intended?).
+- Then: colour bars, the sweeps, load (`getprime`), the `fb` example.
+- The 60 MHz FPGA build's timing violations on the FIFO enable paths
+  (separate from this fault; the chip's own timing is signed off
+  separately).
+- The picture at 64 MHz, the chip's clock (10-clock pixel, 98 % width).

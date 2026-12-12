@@ -132,6 +132,20 @@ class PrismEth:
         chroma's TXD looped to its RXD inside the FPGA"""
         self.host = (self.host & ~0x100000) | (0x100000 if on else 0)
         return self.inputs(self.host)
+    def vga_check(self):
+        """the FPGA's measurement of the VGA signal on uo_out (vga_check.v),
+        of the last whole frame: the hsync period's range in clocks, the
+        lines, the sum and a signature of the colour over every clock, and
+        the counts of frames and of frames that differed from the one before"""
+        v = []
+        for sel in range(1, 8):
+            self.host = (self.host & ~0xe00000) | (sel << 21)
+            self.inputs(self.host)
+            v.append(self.read().outputs >> 32)
+        self.host &= ~0xe00000
+        self.inputs(self.host)
+        return dict(hmin=v[0], hmax=v[1], lines=v[2], sum=v[3] | (v[4] << 16), sig=v[5],
+                    changed=v[6] >> 8, frames=v[6] & 0xff)
     inject_tag = 0
     def inject_load(self, frames):
         """load line frames (each the bytes on the wire: preamble, SFD, frame,

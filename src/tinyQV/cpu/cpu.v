@@ -147,6 +147,12 @@ module tinyqv_cpu #(parameter NUM_REGS=16, parameter REG_ADDR_BITS=4) (
     reg load_started;
     wire stall_core = !instr_valid || ((is_store || is_load) && !no_write_in_progress);
     wire instr_complete = instr_complete_core && !stall_core && !any_additional_mem_ops;
+    // A load or store whose bus access is still going must not be abandoned
+    // for an interrupt: taken there in a multi-register store (sw2, sw4) the
+    // access is left open (data_continue stays set) and the core never
+    // fetches again.  With no instruction valid an interrupt is taken as
+    // before.
+    wire mem_op_busy = instr_valid && (is_store || is_load) && !no_write_in_progress;
 
     reg [2:1] pc_offset;
     reg [3:1] instr_write_offset;
@@ -178,7 +184,7 @@ module tinyqv_cpu #(parameter NUM_REGS=16, parameter REG_ADDR_BITS=4) (
             rd <= rd + 4'b0001;
             additional_mem_ops <= additional_mem_ops - 3'b001;
             addr_offset <= addr_offset + 2'b01;
-        end else if (instr_complete_core && !any_additional_mem_ops && interrupt_pending) begin
+        end else if (instr_complete_core && !mem_op_busy && !any_additional_mem_ops && interrupt_pending) begin
             instr_valid <= 0;
             interrupt_core <= 1;
         end else if ((counter_hi == 3'd7 && !instr_valid) || instr_complete || branch) begin
