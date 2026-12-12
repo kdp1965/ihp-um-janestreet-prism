@@ -193,7 +193,7 @@ registers only:
 | +0x30 | CRC expected; counter mode: the compare value |
 | +0x34 | CFG2: input slot selects for inputs 16-19 and 28-31 (4 bits each), section 4h |
 | +0x38 | CONST: K0..K3 (K3 also the comm match value), section 4h |
-| +0x3C | CFG3: Manchester bit recoverer ([2:0] pin, [3] enable, [7:4] clocks per half bit, [8] shifter input = recovered bit, [9] double-edge sampling: [7:4] in half clocks), section 4k; edge-clocked sampler ([16] enable, [21:17] clock input, [23:22] 0 rising / 1 falling / 2 either / 3 either edge of that input xor the next of inputs 0-7 (a Data-Strobe pair, 4b.7), actions on the edge [24] shift, [25] count2 + 1, [26] in_prev capture, [27] count1 clear / load, [28] flag2 swaps rising and falling), section 4p; [11] 32-bit FIFO access through FIFO32 (+0x54), section 4b; [13:12] sampler timer preset k (count1 <= PRELOAD >> k), [14] bit-stuff unit, [15] its transmit mode, section 4b.2; [10] counter mode: the CRC register is a 32-bit up / down counter with compare, section 4b; [29] SRAM FIFO replay: a pop while cond_out[0] is high re-pushes the popped byte (4b.12) |
+| +0x3C | CFG3: Manchester bit recoverer ([2:0] pin, [3] enable, [7:4] clocks per half bit, [8] shifter input = recovered bit, [9] double-edge sampling: [7:4] in half clocks), section 4k; edge-clocked sampler ([16] enable, [21:17] clock input, [23:22] 0 rising / 1 falling / 2 either / 3 either edge of that input xor the next of inputs 0-7 (a Data-Strobe pair, 4b.7), actions on the edge [24] shift, [25] count2 + 1, [26] in_prev capture, [27] count1 clear / load, [28] flag2 swaps rising and falling), section 4p; [11] 32-bit FIFO access through FIFO32 (+0x54), section 4b; [13:12] sampler timer preset k (count1 <= PRELOAD >> k), [14] bit-stuff unit, [15] its transmit mode, section 4b.2; [10] counter mode: the CRC register is a 32-bit up / down counter with compare, section 4b; [29] SRAM FIFO replay (shard 1's SRAM FIFO only): a pop while cond_out[0] is high keeps the byte it reads, and the reader returns to the first kept byte when cond_out[0] falls (4b.12) |
 | +0x40 | PRELOAD2: timer 2, [23:0] period (input 28 ticks every PRELOAD2 + 1 clocks, 0 = off), [24] restart the count on entry into state [29:25] (retriggerable timeout), [30] one-shot (with [24]: one tick per entry), section 4l |
 | +0x44 | TRACE_CFG (write-only, 21 bits): [0] enable (one shard traces at a time, shard 0 wins), [1] both SRAMs as one buffer, [6] into the other shard's SRAM (this shard's SRAM FIFO keeps running), [3:2] trigger (0 now, 1 in state [12:8], 2 that state taking a jump, 3 an edge on PRISM input [20:16]; [5:4] 0 rising, 1 falling, 2 either), section 4m |
 | +0x50 | COMM_PINS: multi-bit shift lanes, section 4r: [2:0] window base b (comm[b+5:b], b = 0-2), [3p+6:3p+4] the window lane (0-5; 6-7 read 0) uo_out[p] shows when its pinmux code is 6 and CFG0[2] is set.  Six lanes and 3-bit lane fields since 4b.11 (was comm[b+3:b] with [2k+5:2k+4] for uo_out[k+1]) |
@@ -1126,7 +1126,7 @@ shorten the blanking to 189 units (2268 clocks: 31.5 kHz, 60.0 Hz) with
 COMPARE / CRC_EXPECTED / the count3 limit / PRELOAD2, at the price of a
 0.8 us back porch.  How the lines reach FIFO B is section 4b.12.
 
-### 4b.12 Line replay: the SRAM FIFO re-pushes on pop (2026-09-30)
+### 4b.12 Line replay: the SRAM FIFO rewinds (2026-09-30, by rewind since 2026-12-12)
 
 Showing each source line four times by fetching it four times costs the
 QSPI bus 4.6 MB/s, about 16 % of TinyQV's instruction fetch, and a DMA
@@ -1140,7 +1140,10 @@ draws at densities 55-58 and keep-outs 30-60 um inflated 7-25 % and
 global-routed at 18000-22000 overflow against spw's 12776; they are not
 in the tree (the session's branch history has them).
 
-What is in the tree is the small one.  CFG3[29] makes a pop while
+What follows in this paragraph is the first small one, in the tree
+until 2026-12-12 and in every candidate up to art_fix; "Replay by rewind"
+below replaced its FIFO half, the chroma pair and the host's part are
+unchanged.  CFG3[29] makes a pop while
 cond_out[0] is high push the popped byte back in at the tail
 (`prism_sram_fifo.v` `repush`: `push_ok` includes the recirculation, the
 push byte is the head, the count stays; the flop FIFO ignores it).  A FIFO
@@ -1168,6 +1171,48 @@ runs it for real: the program fills the buffer, copies line 0, enables the
 pair, serves 26 interrupts over two frames with one copy each at the real
 2400-clock line, and the checker sees every pixel right and the frames
 identical.
+
+**Replay by rewind (2026-12-12).**  Re-pushing needs the FIFO to hold
+exactly the line while it circulates, and the copy of the next line is
+allowed to arrive only during the fourth showing.  Under NuttX it does
+not always: the line interrupt waits out whatever has interrupts masked
+(exception entry 753 clocks, exit 487 at 60 MHz, measured), the budget
+from the request to the next line's first showing is 2295 clocks, the
+copy takes 919 of them, and a copy that runs into a replayed showing
+interleaves its bytes with the re-pushed ones.  Worse, the tap that held
+for a re-push clock (`fifo_hold`) dropped bytes there, because the copy
+engine assumes its word register drains a byte per clock, and the FIFO
+was left with fewer than 160 bytes for good: every later line came out
+short, the picture as combs with a slant (the Arty at 60 MHz and the load
+simulation both showed it; `docs/chroma_verification_log.md`, VGA items
+1-35, has the trace).
+
+Now a pop while cond_out[0] is high reads the byte and keeps it, and when
+cond_out[0] falls the reader goes back to where it was when cond_out[0]
+rose (`prism_sram_fifo.v`: `mark`, the read pointer at the rise; `kept`,
+the bytes read since; `rewind`, the clock after the fall, which reloads
+the read pointer, adds `kept` back to the bytes left to pop, and drops
+the cached head word, so a pop in that one clock is refused).  Pops with
+cond_out[0] low consume as always.  A push is free at any time: what
+arrives during a replay queues behind the bytes being replayed and never
+mixes with them, so a late copy is merely late.  `count` and `full` are
+what the SRAM holds, kept bytes included (the TX DMA's room check and the
+host see that; the writer cannot overwrite a kept byte), while `empty`
+and the pop side see the bytes left to pop.  The DMA tap never holds
+(`txd_hold` is 0).  Only shard 1's SRAM FIFO, the one the TX DMA fills,
+is built with it (`REPLAY` = `n == NSRAM-1`); shard 0's SRAM FIFO and the
+flop FIFOs ignore CFG3[29].  The chroma pair is unchanged: with the pixel
+shard's cond_out[0] up through a replayed showing and down in the
+blanking, each showing ends in a rewind and the fourth consumes.  Cost
+against the re-push: a 13-bit mark, a 14-bit kept count and an adder in
+front of `count`; the copy of a line may now land anywhere before the
+next line's first showing.
+
+Checked: the eight program tests and the cocotb suite at RTL; NuttX
+under console load in simulation, 12 frames exact; the Arty at 60 MHz
+(colour bars, a picture, and a double-buffered animation at 59.9 frames
+per second, `examples/vgademo` in the NuttX apps fork); `vga_verify` on
+the hardened netlist.
 
 Further out: 320 x 240 with each pixel in a 2 x 2 block is the same
 machine with 320 bytes at six clocks each and two showings per line, so

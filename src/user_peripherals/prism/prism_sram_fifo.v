@@ -25,16 +25,27 @@
 // else (the tracer) wrote into the SRAM directly, oldest byte first.
 // Almost-empty / almost-full levels are in 64-byte units.
 //
-// `repush` (2026-09-30, the VGA chroma's line replay): a pop with repush
-// high pushes the popped byte back in at the tail in the same clock, so the
-// contents circulate and the count stays; whoever else pushes must stay
-// off the FIFO that clock (the TX DMA's tap holds).  Meant for a FIFO that
-// holds exactly the bytes to replay: what is re-pushed lands behind
-// anything already queued.
+// `repush` (the VGA chroma's line replay; by rewind since 2026-12-12, by
+// re-pushing the popped byte before): a pop with repush high reads the
+// byte but keeps it, and when repush falls the reader goes back to where
+// it was when repush rose, so everything read meanwhile is there to pop
+// again.  Pops with repush low consume as always.  Pushes are free at any
+// time: what arrives during a replay queues behind the bytes being
+// replayed and never mixes with them (re-pushing needed the FIFO to hold
+// exactly the line, and a TX DMA copy that ran into a replayed showing
+// broke it for good).
+//   `mark`  the read pointer at the rise of repush (with rd_ptr, by the SRAM)
+//   `kept`  bytes read and kept since then (with cnt, by the shard)
+//   `cnt`   bytes left to pop, as it always was; the rewind adds `kept` back
+//   `count` = cnt + kept: what the SRAM holds, for the host, the TX DMA's
+//           room check and `full`, so the writer cannot overwrite kept bytes
+// Only `rewind` and the level of repush cross between the two halves.
+// REPLAY = 0 leaves all of it out (repush is ignored).
 `default_nettype none
 module prism_sram_fifo
 #(
-    parameter AW = 11                       // word address bits (2^AW x 32)
+    parameter AW = 11,                      // word address bits (2^AW x 32)
+    parameter REPLAY = 1                    // 0: no replay (repush ignored, mark / kept not built)
 )
 (
     input  wire          clk,
@@ -45,7 +56,7 @@ module prism_sram_fifo
     input  wire          push,
     input  wire    [7:0] push_data,
     input  wire          pop,
-    input  wire          repush,            // a pop also pushes the popped byte (the FSM's replay)
+    input  wire          repush,            // pops keep what they read; its fall rewinds to where it rose
     output wire    [7:0] head,
     output wire [AW+2:0] count,             // bytes held (0 .. 4 * 2^AW); the almost-empty /
                                             // almost-full flags are derived from it by the shard
@@ -62,7 +73,12 @@ module prism_sram_fifo
     localparam BYTES = 1 << (AW + 2);
 
     reg  [AW+1:0] wr_ptr, rd_ptr;           // byte pointers {word, lane}
-    reg  [AW+2:0] cnt;
+    reg  [AW+2:0] cnt;                      // bytes left to pop
+    reg  [AW+2:0] kept;                     // read under repush, still held
+    reg  [AW+1:0] mark;                     // rd_ptr when repush rose
+    reg           repush_d;
+    wire          repush_i = (REPLAY != 0) & repush;
+    wire [AW+2:0] total    = (REPLAY != 0) ? cnt + kept : cnt;
     reg    [23:0] asm_w;                    // bytes 0..2 of the word being assembled
     reg    [31:0] rd_w;                     // cached word at the read pointer
     reg           rd_v;
@@ -81,21 +97,22 @@ module prism_sram_fifo
     wire [31:0] src_w      = same_word ? {8'h0, asm_w} : rd_w;
 
     assign head         = src_w[rd_lane * 8 +: 8];
-    assign count        = cnt;
+    assign count        = total;
     assign empty        = (cnt == 0) || !head_valid;
-    assign full         = cnt[AW+2];        // cnt == BYTES
+    assign full         = total[AW+2];      // cnt + kept == BYTES
 
-    wire pop_ok  = pop && !empty;
-    wire recirc  = pop_ok && repush;        // the popped byte goes back in: never refused (its slot frees now)
-    wire push_ok = (push && !full) || recirc;
-    wire [7:0] push_byte = recirc ? head : push_data;
+    wire rewind  = repush_d && !repush_i;   // a replayed showing ended: back to the mark
+    wire pop_ok  = pop && !empty && !rewind;
+    wire keep    = pop_ok && repush_i;      // read, not freed
+    wire push_ok = push && !full;
+    wire [7:0] push_byte = push_data;
 
     // A pop that leaves the cached word wants the next word read, unless it
     // empties the FIFO (the next push then serves the head directly); the
     // fourth byte of a word writes it now (words complete at most every
     // four clocks, so a deferred read always goes out on the next clock)
     wire [AW+1:0] rd_next   = rd_ptr + 1'b1;
-    wire [AW+2:0] cnt_next  = cnt + {{(AW+2){1'b0}}, push_ok} - {{(AW+2){1'b0}}, pop_ok};
+    wire [AW+2:0] cnt_next  = (rewind ? total : cnt) + {{(AW+2){1'b0}}, push_ok} - {{(AW+2){1'b0}}, pop_ok};
     wire          leave     = pop_ok && (rd_lane == 2'd3);
     wire          read_want = (leave && (cnt_next != 0)) || rd_need;
     wire [AW-1:0] rd_word_next = leave ? rd_next[AW+1:2] : rd_word;
@@ -119,13 +136,13 @@ module prism_sram_fifo
     begin
         if (!rst_n)
         begin
-            wr_ptr <= 0; rd_ptr <= 0; cnt <= 0;
+            wr_ptr <= 0; rd_ptr <= 0; cnt <= 0; kept <= 0; mark <= 0; repush_d <= 1'b0;
             asm_w <= 24'h0; rd_w <= 32'h0; rd_v <= 1'b0;
             rd_need <= 1'b0; read_pending <= 1'b0;
         end
         else if (flush)
         begin
-            wr_ptr <= 0; rd_ptr <= 0; cnt <= 0;
+            wr_ptr <= 0; rd_ptr <= 0; cnt <= 0; kept <= 0; repush_d <= 1'b0;
             rd_v <= 1'b0; rd_need <= 1'b0; read_pending <= 1'b0;
         end
         else if (load)
@@ -136,6 +153,8 @@ module prism_sram_fifo
             wr_ptr <= {load_bytes[AW+1:2] + {{AW-1{1'b0}}, |load_bytes[1:0]}, 2'b00};
             rd_ptr <= 0;
             cnt    <= load_bytes;
+            kept   <= 0;
+            repush_d <= 1'b0;
             rd_v   <= 1'b0;
             rd_need <= (load_bytes != 0);   // fetch word 0
             read_pending <= 1'b0;
@@ -143,6 +162,13 @@ module prism_sram_fifo
         else
         begin
             cnt          <= cnt_next;
+            repush_d     <= repush_i;
+            if (rewind)
+                kept <= 0;
+            else if (keep)
+                kept <= kept + 1'b1;
+            if (repush_i && !repush_d)
+                mark <= rd_ptr;             // before this clock's pop, if there is one
             read_pending <= sram_ren;
             rd_need      <= read_want && asm_done && !write_thru;
 
@@ -172,6 +198,18 @@ module prism_sram_fifo
             begin
                 rd_w <= asm_word;
                 rd_v <= 1'b1;
+            end
+
+            // rewind: the reader goes back to the mark; the cache and any
+            // read in flight are for the wrong word, so drop them and fetch
+            // that word next clock (while fewer than four bytes are held the
+            // head comes from the assembling word)
+            if (rewind)
+            begin
+                rd_ptr       <= mark;
+                rd_v         <= 1'b0;
+                read_pending <= 1'b0;
+                rd_need      <= (cnt_next != 0);
             end
         end
     end

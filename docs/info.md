@@ -390,11 +390,13 @@ transmitter in the other each get a full-frame buffer; unfractured, shard 0
 reaches shard 1's SRAM as FIFO B.
 
 **Line replay** (CFG3[29], SRAM FIFO only): a pop while cond_out[0] is
-high pushes the popped byte back in at the tail, so a FIFO holding exactly
-one line plays it again in order.  The VGA pixel chroma shows each source
-line four times from one fetch this way, consuming it on the fourth pass
-while the TX DMA copies the next line in behind it; the DMA's tap yields
-for the clock of a re-push (section 9.2).
+high keeps the byte it reads, and when cond_out[0] falls the reader goes
+back to the first kept byte, so the same bytes pop again in order.  The VGA
+pixel chroma shows each source line four times from one fetch this way,
+consuming it on the fourth pass; the TX DMA may copy the next line in
+behind it at any time, since a push during a replay queues behind the
+bytes being replayed.  Shard 1's SRAM FIFO (FIFO B, the one the TX DMA
+fills) has it; the count and the full flag include the kept bytes.
 
 **32-bit access** (CFG3[11], FIFO32 at +0x54): the host moves words.  TX: a
 word written there is pushed a byte at a time, low byte first, one every
@@ -534,8 +536,8 @@ fractured transmitter on shard 1 while the RX DMA drains A.  It reads
 32-bit words in bursts of up to eight inside one QSPI transaction, starts a
 burst only while FIFO B has room for all of it (32 free bytes), so the push
 side never holds the PSRAM's CS low, and pushes the bytes of each word one
-per clock.  The tap pauses in a clock the FIFO re-pushes a byte itself (the
-VGA line replay, CFG3[29]).
+per clock.  A copy may run while the FIFO replays a line (the VGA line
+replay, CFG3[29]): its bytes queue behind the line.
 
 **One copy** (TXDMA): the host names the slot, the length and where in the
 slot the copy starts, and starts the chroma itself (the host_in toggle at
