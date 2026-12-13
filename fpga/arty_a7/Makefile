@@ -9,12 +9,23 @@
 # From the Mac (no Vivado here): copy src/ and this directory to $(HOST)
 # and run there.
 #   make remote-synth | remote-bit | remote-prog | remote-log | remote-reports
+# On the Mac, with the boards on USB (no Vivado needed):
+#   make fpga       load $(BIT) into the Arty with OpenOCD (volatile)
+#   make start      restart the chip through the Ethernet bridge, run vgademo
+#   make console    the NuttX console through the Tiny Tapeout demo board:
+#                   listen-only breakout bitstream, tools/vga_console_rp2350.py,
+#                   then the MicroPython prompt (vc.term() is the terminal,
+#                   Ctrl-] leaves it, Ctrl-X leaves mpremote)
 VIVADO     ?= vivado
 PART       ?= xc7a35ticsg324-1L
 CLK_MHZ    ?= 60          # 60 (the Ethernet chroma), 64 (info.yaml), 50, 40, 32
 HOST       ?= andromeda2
 SETTINGS   ?= ~/xilinx/Vivado/2024.1/settings64.sh
 REMOTE_DIR ?= projects/tiny-tapeout/ihp-um-janestreet-prism-fpga
+BIT        ?= bitstreams/prism_arty_rewind60c.bit
+PYTHON     ?= python3
+MPREMOTE   ?= mpremote
+TT_PORT    ?= $(firstword $(wildcard /dev/cu.usbmodem*))
 
 sources.f: ../../info.yaml
 	grep '^    - "' ../../info.yaml | sed 's/.*"\(.*\)".*/\1/' > $@
@@ -56,7 +67,22 @@ remote-reports:
 	mkdir -p build
 	rsync -a $(HOST):$(REMOTE_DIR)/fpga/arty_a7/build/*.rpt $(HOST):$(REMOTE_DIR)/fpga/arty_a7/build/vivado.log build/
 
+fpga:
+	openocd -f arty_openocd.cfg -f cpld/xilinx-xc7.cfg -c "init; pld load 0 $(BIT); shutdown"
+
+start:
+	$(PYTHON) start_demo.py
+
+# resume: no soft reset, so what is loaded on the demo board stays
+console:
+	@test -n "$(TT_PORT)" || { echo "no /dev/cu.usbmodem* port: is the demo board plugged in? (or TT_PORT=...)"; exit 1; }
+	@# A vc.term() left running takes Ctrl-C for NuttX and mpremote cannot get in: Ctrl-] ends it
+	@printf '\035' > $(TT_PORT); sleep 1
+	$(MPREMOTE) connect $(TT_PORT) resume exec "tt.shuttle.tt_um_prism_snoop_hiz.enable()"
+	$(MPREMOTE) connect $(TT_PORT) resume run ../../tools/vga_console_rp2350.py
+	$(MPREMOTE) connect $(TT_PORT) resume repl
+
 clean:
 	rm -rf build .Xil sources.f vivado*.jou vivado*.log
 
-.PHONY: lint synth bit prog remote-prog remote-sync remote-synth remote-bit remote-log remote-reports clean
+.PHONY: fpga start console lint synth bit prog remote-prog remote-sync remote-synth remote-bit remote-log remote-reports clean

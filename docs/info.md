@@ -970,11 +970,29 @@ datapath, feed and drain the FIFOs, service the interrupts.
 | 0x8000040 - 0x800007F | GPIO |
 | 0x8000080 - 0x80000FF | UART |
 | 0x8000100 - 0x800013F | PRISM CFGMEM programming (state table loader) |
+| 0x8000140 - 0x800017F | Gamepad Pmod receiver |
 | 0x8000200 - 0x80003FF | PRISM: common block, shard 0 window at +0x100, shard 1 window at +0x180 |
 | 0xFFFFF00 - 0xFFFFF07 | TIME |
 
 PRISM's two shard interrupts are TinyQV user interrupts 8 and 9; the RX
 DMA's frame interrupt is 10 and the TX DMA's 11.
+
+### Gamepad Pmod
+
+A receiver for the Tiny Tapeout Gamepad Pmod (two SNES controllers, 24 bits
+on three wires) on `ui_in[4]` (latch), `ui_in[5]` (clock) and `ui_in[6]`
+(data).  The wires go through the input synchronizers and are sampled on
+the system clock; PRISM sees the same pins.  One read-only register, at any
+offset of 0x8000140 - 0x800017F:
+
+| Bits | Content |
+| ---- | ------- |
+| 11:0 | Controller 1: B, Y, Select, Start, Up, Down, Left, Right, A, X, L, R (B is bit 11, R is bit 0; 1 = pressed) |
+| 23:12 | Controller 2, the same order |
+| 31:24 | 0 |
+
+The register reads 0x00FFFFFF with no Pmod plugged in (the inputs are pulled
+high) and from reset until the first latch pulse.
 
 ### DEBUG
 

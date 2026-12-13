@@ -495,6 +495,45 @@ NuttX's critical sections (`CONFIG_TINYQV_HIPRI_IRQ`).
     DEF, and the timing replay at the 14.5 ns / 5 % derate sign-off
     settings (the run itself was at 14 ns without derate, like art_fix's).
 
+37. **Outside view and the console line (2026-12-12).**  The Arty's VGA pins
+    jumpered to the Tiny Tapeout demo board's ui_in (RP2350 GPIO 17-24), and
+    the demo board's uo_out[3] (GPIO 36, UART1 TX) to the Arty's JA pin 10
+    (ui_in[7], the console's rx); the breakout FPGA loaded with
+    `fpga/tt_breakout_hiz` so it drives nothing (the factory test mirrors
+    ui_in onto uo_out and garbled the console until then).
+    - `tools/vga_snoop_rp2350.py` (PIO at 120 MHz = 18 cycles a pixel,
+      line-locked to hsync, DMA): both syncs low-going, hsync 24.5 pixels,
+      line 212, back porch 18, vsync 2 lines, active lines 35-514 from the
+      start of vsync; the bars exactly 20 pixels each with clean edges; with
+      the demo running, the three replays of all 120 source lines identical
+      to the first showing (0 of 360 differ).
+    - Console line: NuttX with `CONFIG_TINYQV_VGA_CONSOLE` shows a 121st
+      source line (lines 515-518, the front porch cut from 10 lines to 6)
+      carrying up to 108 bytes a frame of what the serial driver sends;
+      `tools/vga_console_rp2350.py` decodes it.  A session of `help`, `ps`
+      and `vgademo 500 &` typed through GPIO 36: 3501 bytes, identical to
+      the Arty's USB console byte for byte, 0 bad and 0 lost lines, every
+      frame captured (1317 in 22 s).  `vgademo 600` alone: 59.8 frames/s
+      (59.9 without the console line).  A receiver that opens late sees the
+      last line once more (it cannot know it is old).
+    Not checked: a monitor's reaction to the lit line in the front porch
+    over time, output faster than the line carries for long (the serial
+    driver is held off; only the cases above ran), `up_putc` / syslog
+    output (not routed to the line).
+
+38. **The console line on a monitor (2026-12-12).**  On a real monitor the
+    line of item 37, directly under the picture, was on the screen.  Moved
+    to the start of the frame: the console line first, then seven black
+    source lines, then the picture (the handler walks the eight blocks of
+    one slot before the page; `VGA_CON_BLOCK` picks which block is the
+    console line).  Blanking K1 8, K2 9, K3 10: front porch 9, vsync 2,
+    back porch 2.  Measured from outside, from the start of vsync: console
+    line 4-7, black 8-35, picture 36-515 (one line later than standard).
+    The same monitor does not show the line there.  The receiver with
+    `LINE = 5`: the last console line decoded from 180 frames, 0 bad, 0
+    lost; also checked at block 2 (lines 12-15, `LINE = 13`).  The long
+    console session of item 37 was not repeated at the new position.
+
 Open:
 
 - What delayed the copy under load (item 16), and how late it may be.

@@ -2,6 +2,7 @@ USER_PERIPHERALS = \
 	uart \
 	prism.test \
 	cfgmem.test \
+	gamepad \
 
 .PHONY: all $(USER_PERIPHERALS)
 
