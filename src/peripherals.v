@@ -13,6 +13,7 @@
 // 0x800_0080 - 0bf: UART TX
 // 0x800_00c0 - 0ff: UART RX
 // 0x800_0100 - 13f: PRISM CFGMEM programming (user peripheral 4)
+// 0x800_0140 - 17f: Gamepad Pmod (user peripheral 5; ui_in[4] latch, [5] clock, [6] data)
 // 0x800_0200 - 3ff: PRISM Peripheral (user peripheral 8; the whole 512 byte
 //                   region is decoded, so registers can sit at any +4 offset)
 // 0x800_0400 - 7ff: unmapped (reads 0)
@@ -132,6 +133,7 @@ module tinyQV_peripherals (
     localparam PERI_GPIO   = 1;
     localparam PERI_UART   = 2;
     localparam PERI_CFGMEM = 4;
+    localparam PERI_GAME   = 5;
 
     reg [7:0] peri_user;
     reg       peri_prism;
@@ -162,11 +164,9 @@ module tinyQV_peripherals (
     end
 
     assign data_from_user_peri[0] = 32'h0;
-    assign data_from_user_peri[5] = 32'h0;
     assign data_from_user_peri[6] = 32'h0;
     assign data_from_user_peri[7] = 32'h0;
     assign data_ready_from_user_peri[0] = 0;
-    assign data_ready_from_user_peri[5] = 0;
     assign data_ready_from_user_peri[6] = 0;
     assign data_ready_from_user_peri[7] = 0;
     assign uo_out_from_user_peri[0] = 8'h0;
@@ -464,6 +464,19 @@ module tinyQV_peripherals (
         .stew_a     ( cfgmem_data_in_lo ),
         .stew_b     ( cfgmem_data_in_hi )
     );
+
+    // --------------------------------------------------------------------- //
+    // Gamepad Pmod
+
+    gamepad_periph i_gamepad (
+        .clk        ( clk          ),
+        .rst_n      ( rst_n        ),
+        .game_latch ( ui_in[4]     ),
+        .game_clk   ( ui_in[5]     ),
+        .game_data  ( ui_in[6]     ),
+        .data_out   ( data_from_user_peri[PERI_GAME] )
+    );
+    assign data_ready_from_user_peri[PERI_GAME] = 1;
 
     assign user_interrupts[7:4]  = 4'h0;
     assign user_interrupts[15:10] = 6'h0;
