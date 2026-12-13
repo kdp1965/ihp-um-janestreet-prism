@@ -136,6 +136,26 @@ Icarus, unit delay): `vga_verify` 7 of 7 with every pixel of two frames, the
 interrupt reproducer `test/irq_store_repro` in four cases.  Promoted to
 `local_build/`.
 
+Re-hardened 2026-12-12 as `runs/gamepad_b` (`src/config_merged_gamepad_b.json`:
+the rewind3_d58 recipe with the Gamepad Pmod receiver,
+`src/user_peripherals/gamepad/gamepad_periph.v`, and the registers anchored
+to rewind3_d58's own placement, `tools/placements/rewind3_d58_placed_seq.json`;
+the receiver's 50 flops are placed freely).  Global placement congestion
+1.3417 and global-routing overflow 28365 against 1.2635 and 21449 for
+rewind3_d58, yet the three detailed-routing passes closed at iterations 34,
+14 and 7 (49, 15, 6 before).  72231 instances, utilisation 71.05 %
+(standard cells 56.9 %, +9734 um2), DRT 0, KLayout 0 on the full deck, LVS
+0, antenna 0, IR drop 0.75 mV.  Timing as run (14 ns, no derate): setup typ
++0.531, fast +1.055, slow -5.649 (informational); hold fast +0.053, typ
++0.201, slow +0.454.  `check_power_grid` on the final ODB (the nix shell's
+OpenROAD): all VPWR and VGND shapes connected.  Replay at the sign-off
+settings (14.5 ns, 5 % derate, `runs/gamepad_b_sta145`): typ setup +0.598,
+typ hold +0.179, fast setup +1.148, fast hold +0.035, slow setup -6.192,
+no hold violations.  Gate level (unpowered netlist, Icarus, unit delay):
+basic 8 of 8, gamepad 1 (45 checks), uart 2, cfgmem 1, prism 41 with the 3
+gate-level skips; the firmware programs (`*_verify`) were not rerun on this
+netlist.  Promoted to `local_build/`.
+
 ## The corner, for the record
 
 Die 1724.16 x 710.64 um.  The top-right CFGMEM_IHP16 sits at x 1346.39
