@@ -272,16 +272,22 @@ def term():
     micropython.kbd_intr(-1)             # Ctrl-C goes to NuttX
     p = select.poll()
     p.register(sys.stdin, select.POLLIN)
+    stop = False
     try:
         while True:
             d = c.poll()
             if d:
                 sys.stdout.buffer.write(d)
-            if p.poll(0):
+            n = 0
+            while n < 64 and p.poll(0):          # a file server answers in bursts
                 ch = sys.stdin.buffer.read(1)
                 if ch == b'\x1d':
+                    stop = True
                     break
                 c.write(ch)
+                n += 1
+            if stop:
+                break
     finally:
         micropython.kbd_intr(3)
         c.close()
