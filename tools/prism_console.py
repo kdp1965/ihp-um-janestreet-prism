@@ -13,7 +13,8 @@ demo board route also needs mpremote.
                                                board's RP2350 (the VGA
                                                blanking-line console and the
                                                UART, tools/vga_console_rp2350.py)
-    --fs-root DIR      the directory served (default chromas/output)
+    --fs-root DIR      the directory served (default chromas: the peripheral
+                       files, and the compiled chromas in output/)
     --no-fs            terminal only
 
 Ctrl-] leaves.  Opening the Arty's port restarts NuttX there.
@@ -416,7 +417,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port")
     ap.add_argument("--demoboard", action="store_true")
-    ap.add_argument("--fs-root", default=os.path.join(HERE, "..", "chromas", "output"))
+    ap.add_argument("--fs-root", default=os.path.join(HERE, "..", "chromas"))
     ap.add_argument("--no-fs", action="store_true")
     ap.add_argument("--mpremote", default="mpremote")
     ap.add_argument("-v", "--verbose", action="store_true")

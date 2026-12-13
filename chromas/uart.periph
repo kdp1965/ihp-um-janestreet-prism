@@ -1,0 +1,25 @@
+# A UART of both shards: the transmitter in shard a (uo_out[1]), the
+# receiver in shard b (ui_in[0]).  See uart_tx.periph and uart_rx.periph.
+#
+# Start it with:  periph start uart
+
+desc     = UART 8N1, 115200 baud: TX uo_out[1] (shard a), RX ui_in[0] (shard b)
+
+[a]
+chroma   = uart_tx
+pins     = 0x02
+host     = 0
+fifostat = 0
+crcpoly  = 0x07
+crc      = 0
+preload  = 519
+
+[b]
+chroma   = uart_rx
+fifostat = 0
+cfg2     = 0xf0
+cfg3     = 0x08411000
+const    = 0
+crcpoly  = 0x07
+crc      = 0
+preload  = 520

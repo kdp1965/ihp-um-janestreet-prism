@@ -1,0 +1,17 @@
+# UART transmitter, 8N1, on uo_out[1] (idle high).
+#
+#   reg sN.fifo <byte>    queue a byte (the FIFO holds 16)
+#   reg sN.host 1         after the FIFO drains: send the CRC-8 of the data
+#                         and raise the shard's interrupt; host 0 acknowledges
+#   reg sN.preload <n>    bit period - 2, in clocks
+#
+# Start it with:  periph start uart_tx [a|b]
+
+desc     = UART transmitter 8N1, 115200 baud, uo_out[1]
+chroma   = uart_tx
+pins     = 0x02
+host     = 0
+fifostat = 0            # flush the FIFO
+crcpoly  = 0x07         # CRC-8, x^8 + x^2 + x + 1
+crc      = 0
+preload  = 519          # 60 MHz / 115200 = 521 clocks a bit

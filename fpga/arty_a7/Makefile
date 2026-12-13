@@ -76,7 +76,7 @@ start:
 # The NuttX console through the demo board (the VGA blanking line while the
 # display runs, the UART otherwise), serving FS_ROOT to prismtui's ls, cat
 # and load.  Ctrl-] leaves.
-FS_ROOT    ?= ../../chromas/output
+FS_ROOT    ?= ../../chromas
 console:
 	@test -n "$(TT_PORT)" || { echo "no /dev/cu.usbmodem* port: is the demo board plugged in? (or TT_PORT=...)"; exit 1; }
 	$(PYTHON) ../../tools/prism_console.py --demoboard --port $(TT_PORT) --mpremote $(MPREMOTE) --fs-root $(FS_ROOT)
