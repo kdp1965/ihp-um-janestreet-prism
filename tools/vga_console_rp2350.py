@@ -14,6 +14,11 @@
 #
 #   mpremote connect /dev/cu.usbmodemXXXX resume run tools/vga_console_rp2350.py
 #   mpremote connect /dev/cu.usbmodemXXXX resume repl      then  vc.term()
+# While the VGA chromas are not running the chip's uo_out[0] (GPIO 17) is its
+# UART TX again and NuttX talks there: a third state machine receives it,
+# and the console shows whichever of the two is alive (the UART's bytes are
+# dropped while frames arrive, when the pin is a colour bit).
+#
 # vc.term() is a terminal: Ctrl-] leaves it.  vc.run(seconds, send=b'ps\r')
 # sends, listens and returns what came (for scripts).
 #
@@ -21,8 +26,8 @@
 # is changed while a console is open and put back at close): one counts
 # hsync pulses from the start of vsync and raises a flag before the console
 # line, the other then takes 184 samples of the line after the next hsync.
-# A DMA channel collects 256 frames' worth and is started again between two
-# frames.
+# A DMA channel writes them into a ring it wraps in by itself, so no frame is
+# missed however late a poll comes (up to 89 frames).
 
 import rp2, machine, time, sys, select
 from machine import Pin, UART
@@ -31,7 +36,7 @@ BASE = 17
 LINE = 5                     # hsync pulses from the start of vsync: the second showing (lines 4-7)
 PER_LINE = 184               # samples (46 words)
 FIRST = 18                   # the sample of pixel 0
-FRAMES = 256                 # per DMA transfer
+LINE_RING = 16384            # bytes of captured lines the DMA wraps in: 89 frames
 MAGIC = (0x2a, 0x15, 0x33, 0x0c)
 HEADER = 7
 MAXBYTES = 108
@@ -39,6 +44,10 @@ SUM = HEADER + MAXBYTES // 3 * 4
 
 _PIO2_RXF1 = 0x50400024      # PIO2 state machine 1's RX FIFO
 _DREQ_PIO2_RX1 = 21
+_PIO2_RXF2 = 0x50400028      # state machine 2's: the UART receiver
+_DREQ_PIO2_RX2 = 22
+UART_RING = 4096             # bytes, a power of two (the DMA wraps in it)
+VGA_HOLD_MS = 35             # no frame for this long: the UART's bytes count
 
 
 @rp2.asm_pio()
@@ -70,6 +79,21 @@ def _sample():
     wrap()
 
 
+@rp2.asm_pio(in_shiftdir=rp2.PIO.SHIFT_RIGHT, fifo_join=rp2.PIO.JOIN_RX)
+def _uart():
+    label('start')
+    wait(0, pin, 0)                  # the start bit
+    set(x, 7)[10]                    # 8 cycles a bit: to the middle of bit 0
+    label('bit')
+    in_(pins, 1)
+    jmp(x_dec, 'bit')[6]
+    jmp(pin, 'ok')                   # the stop bit
+    wait(1, pin, 0)                  # a framing error: drop it
+    jmp('start')
+    label('ok')
+    push(noblock)                    # the byte is the word's top eight bits
+
+
 def _sym(b):
     """A sample's pixel value, 00RRGGBB, from the Tiny VGA Pmod's pin order."""
     return (((b >> 0) & 1) << 5 | ((b >> 4) & 1) << 4 | ((b >> 1) & 1) << 3 |
@@ -90,30 +114,58 @@ class Console:
         rp2.PIO(2).remove_program()
         self.sm_count = rp2.StateMachine(8, _count, freq=120_000_000, in_base=Pin(BASE))
         self.sm_sample = rp2.StateMachine(9, _sample, freq=120_000_000, in_base=Pin(BASE))
-        self.buf = bytearray(PER_LINE * FRAMES)
-        self.mv = memoryview(self.buf)
+        import uctypes
+        self.buf = bytearray(2 * LINE_RING)
+        self.off = -uctypes.addressof(self.buf) % LINE_RING
         self.dma = rp2.DMA()
-        self.ctrl = self.dma.pack_ctrl(size=2, inc_read=False, inc_write=True,
-                                       treq_sel=_DREQ_PIO2_RX1)
-        self.done = 0                # frames of this transfer already looked at
+        self.count0 = 0x0fffffff
+        self.dma.config(read=_PIO2_RXF1, write=uctypes.addressof(self.buf) + self.off,
+                        count=self.count0,
+                        ctrl=self.dma.pack_ctrl(size=2, inc_read=False, inc_write=True,
+                                                ring_size=14, ring_sel=True,
+                                                treq_sel=_DREQ_PIO2_RX1),
+                        trigger=True)
+        self.done = 0                # frames already looked at
         self.seq = None
-        self.stats = {'frames': 0, 'lines': 0, 'bad': 0, 'lost': 0, 'bytes': 0}
+        self.stats = {'frames': 0, 'lines': 0, 'bad': 0, 'lost': 0, 'bytes': 0, 'uart': 0}
+        # The UART on uo_out[0]: bytes into a ring the DMA wraps in by itself
+        self.ubuf = bytearray(2 * UART_RING)
+        base = uctypes.addressof(self.ubuf)
+        self.uoff = -base % UART_RING
+        self.sm_uart = rp2.StateMachine(10, _uart, freq=8 * baud, in_base=Pin(BASE),
+                                        jmp_pin=Pin(BASE))
+        self.udma = rp2.DMA()
+        self.ucount = 0x0fffffff
+        self.udma.config(read=_PIO2_RXF2 + 3, write=base + self.uoff, count=self.ucount,
+                         ctrl=self.udma.pack_ctrl(size=0, inc_read=False, inc_write=True,
+                                                  ring_size=12, ring_sel=True,
+                                                  treq_sel=_DREQ_PIO2_RX2),
+                         trigger=True)
+        self.utail = 0               # bytes of the ring already taken
+        self.last_vga = time.ticks_ms()
+        self.sm_uart.active(1)
         self.sm_count.put(line - 1)
         self.sm_sample.put(PER_LINE - 1)
-        self._arm()
         self.sm_sample.active(1)
         self.sm_count.active(1)
 
-    def _arm(self):
-        self.dma.config(read=_PIO2_RXF1, write=self.buf, count=PER_LINE // 4 * FRAMES,
-                        ctrl=self.ctrl, trigger=True)
-        self.done = 0
+    def _frame(self, k):
+        """The samples of captured line k."""
+        a = k * PER_LINE % LINE_RING
+        b = a + PER_LINE
+        if b <= LINE_RING:
+            return self.buf[self.off + a:self.off + b]
+        return self.buf[self.off + a:self.off + LINE_RING] + \
+            self.buf[self.off:self.off + b - LINE_RING]
 
     def close(self):
         self.sm_count.active(0)
         self.sm_sample.active(0)
+        self.sm_uart.active(0)
         self.dma.active(0)
         self.dma.close()
+        self.udma.active(0)
+        self.udma.close()
         rp2.PIO(2).remove_program()
         machine.freq(self.old_freq)
 
@@ -158,17 +210,36 @@ class Console:
     def poll(self):
         """Console bytes of the frames that have arrived since the last call."""
         out = b''
-        total = PER_LINE // 4 * FRAMES
-        have = (total - self.dma.count) // (PER_LINE // 4)
+        have = (self.count0 - self.dma.count) // (PER_LINE // 4)
+        frames = have - self.done
+        if frames > LINE_RING // PER_LINE - 1:      # the ring went round: those are gone
+            self.stats['late'] = self.stats.get('late', 0) + frames
+            self.done = have - 1
         while self.done < have:
-            ln = self.mv[self.done * PER_LINE:(self.done + 1) * PER_LINE]
+            ln = self._frame(self.done)
             self.done += 1
             self.stats['frames'] += 1
             d = self._decode(ln)
             if d:
                 out += d
-        if have == FRAMES:
-            self._arm()
+        # The UART.  What it took up to the last frame seen was a colour bit:
+        # dropped.  What came since counts once no frame has followed for
+        # VGA_HOLD_MS (two frame times), so the first text after the display
+        # stops is kept.
+        head = self.ucount - self.udma.count
+        if frames:
+            self.last_vga = time.ticks_ms()
+            self.utail = head
+        elif head != self.utail and \
+                time.ticks_diff(time.ticks_ms(), self.last_vga) > VGA_HOLD_MS:
+            n = min(head - self.utail, UART_RING)
+            a = self.uoff + (head - n) % UART_RING
+            b = self.uoff + head % UART_RING
+            u = self.ubuf[a:b] if a < b else \
+                self.ubuf[a:self.uoff + UART_RING] + self.ubuf[self.uoff:b]
+            self.stats['uart'] += len(u)
+            out += u
+            self.utail = head
         return out
 
     def write(self, data):
