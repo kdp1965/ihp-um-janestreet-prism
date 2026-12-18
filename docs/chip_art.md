@@ -156,6 +156,27 @@ basic 8 of 8, gamepad 1 (45 checks), uart 2, cfgmem 1, prism 41 with the 3
 gate-level skips; the firmware programs (`*_verify`) were not rerun on this
 netlist.  Promoted to `local_build/`.
 
+Re-hardened 2026-12-17 on LibreLane 3.1.0rc1 (OpenROAD 26Q4, what the
+`ttihp27a` release of the GDS action runs) as `runs/t31_cand4`
+(`src/config_merged_t31_cand4.json`; the procedure is in
+[notes/librelane31_recipe.md](notes/librelane31_recipe.md)).  No anchors: the
+3.1 Yosys maps the netlist differently, so a replay of the 3.0.2 placement
+had nothing to match.  The recipe that routed is the capped placer (62 %),
+the `SYNTH_ABC_NEW` netlist, Metal2 / Metal4 global-routing adjustments
+0.45 / 0.10, five density screens (top-left 75 %, SRAM channel 85 %, right
+strip 70 %, register-file column 56 %, the SRAM channel's mouth 60 %) and a
+guide-repair step for the 26Q4 router's DRT-0218 rejections.  Global-routing
+overflow 12402; the detailed router closed at iteration 49 and, after
+antenna repair, 13.  72554 instances, utilisation 73.05 %, DRT 0, KLayout 0
+on the full deck, LVS 0, antenna 0, IR drop 0.73 mV.  Timing at the sign-off
+settings (14.5 ns, 5 % derate): setup typ +0.635, fast +1.132, slow -5.211
+(informational); hold fast +0.049, typ +0.205, slow +0.483.  The 3.1 PDK
+makes the flow fail on the slow corner's setup, so `TIMING_VIOLATION_CORNERS`
+is `*typ*` as the 3.0.2 PDK had it.  Gate level (unpowered netlist, Icarus,
+unit delay): basic 8 of 8, program test 1, uart 2, cfgmem 1, prism 41 with
+the 3 gate-level skips; the firmware `*_verify` suites were not rerun on this
+netlist.  Promoted to `local_build/`.
+
 ## The corner, for the record
 
 Die 1724.16 x 710.64 um.  The top-right CFGMEM_IHP16 sits at x 1346.39

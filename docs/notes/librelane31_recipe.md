@@ -1,0 +1,68 @@
+# Hardening the 8x4 on LibreLane 3.1.0rc1
+
+The Jane Street competition asks for the latest `ttihp27a` release of the
+Tiny Tapeout GDS action, which hardens with LibreLane 3.1.0rc1 (OpenROAD
+26Q4, Yosys 0.59).  The tile is too large for the runner's six hours, so it
+is hardened locally and published through `custom_gds` from `local_build/`.
+This is how `runs/t31_cand4`, the promoted layout of 2026-12-17, was made.
+
+## Two tools, one run
+
+1. **Draw, natively** (nix shell `../librelane-3.1.0rc1`), everything up to
+   and including `Project.RerouteAndRepairGuides`:
+
+       tools/draw31.sh t31_cand4
+
+   runs `src/config_merged_t31_cand4.json` as `runs/t31_cand4` and prints
+   placement, global-routing overflow and the guide repair's counts.
+
+2. **Route and sign off in Docker** (`ghcr.io/librelane/librelane:3.1.0rc1`),
+   from the repair step's state:
+
+       tools/screen31_state.sh t31_cand4 \
+           runs/t31_cand4/51-project-rerouteandrepairguides/state_out.json \
+           src/config_merged_t31_cand4.json 0
+
+   writes `runs/t31_cand4_drt` (`final/` holds the views).  The last argument
+   is how many router iterations to watch before killing the run; 0 runs to
+   the end.  `tools/drt_trail.sh runs/*_drt.log` prints the violation trails.
+
+The split exists because the native 26Q4 detailed router rejects valid
+guides on this design (`DRT-0218`), while the Docker build routes the same
+state; both halves are deterministic, so a route can be restarted from the
+saved state at any time.
+
+## What the recipe does differently from 3.0.2
+
+- `SYNTH_ABC_NEW`: the netlist the 3.1 router closes; the default mapping
+  did not route.
+- `Project.CappedGlobalPlacement` with `PL_ROUTABILITY_MAX_DENSITY_PCT` 62:
+  OpenROAD's routability cap, which LibreLane has no variable for.
+- `DENSITY_SCREENS` (`Project.DensityScreens` / `DropDensityScreens`):
+  placement-density ceilings over regions, applied for global placement
+  only.  Each one thins a router knot and pushes cells into the
+  register-file column, which is the sink for all of them; the five in the
+  recipe are the balance that closed.
+- `GRT_LAYER_ADJUSTMENTS` 0.45 on Metal2 and 0.10 on Metal4.
+- `Project.RerouteAndRepairGuides` (`odb_guide_repair.py`): a fresh global
+  route after the post-GRT repairs, then one extra one-gcell guide on the
+  neighbouring routing layer wherever two adjacent same-layer guide tracks
+  of a net overlap without a routing-layer crossing.  The 26Q4
+  GuideProcessor accepts a Metal1 pin-access guide as the bridge between
+  adjacent Metal2 columns but never gives Metal1 lateral edges, so one
+  column becomes an island and the net is rejected (`docs/notes/
+  drt0218_guide_bridge_issue.md`).  Repairing 300-500 nets per run brought
+  the rejections to zero on every plan tried.
+- `TIMING_VIOLATION_CORNERS` `*typ*`: the 3.1 PDK config checks every
+  corner, and the slow corner has always been negative on this design.
+
+## Numbers
+
+| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) |
+|---|---|---|
+| global-routing overflow | 28365 | 12402 |
+| router closed at iteration | 34 / 14 / 7 | 49 / 13 |
+| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % |
+| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 |
+| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 |
+| DRC, LVS, antenna | 0 | 0 |

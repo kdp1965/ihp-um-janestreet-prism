@@ -256,6 +256,46 @@ class ChipArt(Step):
 
 
 @Step.factory.register()
+class DensityScreens(OdbpyStep):
+    """Explicit placement density screens (DEF PARTIAL blockages, percent)
+    before global placement: DENSITY_SCREENS = ["x1 y1 x2 y2 percent", ...] in
+    um.  "+OpenROAD.TapEndcapInsertion": "Project.DensityScreens"."""
+    id = "Project.DensityScreens"
+    name = "Placement Density Screens"
+    config_vars = [
+        Variable("DENSITY_SCREENS", Optional[List[str]], "Rectangles 'x1 y1 x2 y2 max_density_percent' (um) where the placer may fill at most that share of the sites; 0 = hard blockage.", default=None),
+    ]
+
+    def get_script_path(self):
+        return os.path.join(HERE, "odb_density_screens.py")
+
+    def get_command(self) -> List[str]:
+        cmd = super().get_command()
+        for s in (self.config["DENSITY_SCREENS"] or []):
+            cmd += ["--screen", s]
+        return cmd
+
+
+@Step.factory.register()
+class DropDensityScreens(OdbpyStep):
+    """Removes the DENSITY_SCREENS blockages before detailed placement (the
+    detailed placer treats every blockage as hard).
+    "-OpenROAD.RepairDesignPostGPL": "Project.DropDensityScreens" (the repair step legalizes with detailed_placement, which treats blockages as hard)."""
+    id = "Project.DropDensityScreens"
+    name = "Drop the Placement Density Screens"
+    config_vars = DensityScreens.config_vars
+
+    def get_script_path(self):
+        return os.path.join(HERE, "odb_density_screens_drop.py")
+
+    def get_command(self) -> List[str]:
+        cmd = super().get_command()
+        for s in (self.config["DENSITY_SCREENS"] or []):
+            cmd += ["--screen", s]
+        return cmd
+
+
+@Step.factory.register()
 class ArtKeepout(OdbpyStep):
     """Cuts the standard-cell rows under the chip art's box (CHIP_ART_JSON,
     with CHIP_ART_CUT_ROWS) right after OpenROAD.CutRows and before the PDN:
@@ -484,3 +524,37 @@ class SramClassic(Classic):
                 with open(self.config_resolved_path, "w") as f:
                     f.write(self.config.dumps())
         return super().run(initial_state, **kwargs)
+
+
+# --- guide repair for OpenROAD v26.4's detailed router (DRT-0218).  See
+# odb_guide_repair.py for the mechanism: the router takes a Metal1 interval as
+# the bridge between two adjacent Metal2 columns, Metal1 is its via-access layer
+# and cannot bridge anything, and the net's guides come apart.  The composite
+# step re-runs global routing after the post-GRT resizer (whose incremental
+# re-route is what the router otherwise reads) and then adds the missing
+# bridges: "+OpenROAD.ResizerTimingPostGRT": "Project.RerouteAndRepairGuides".
+from librelane.steps.common import routing_layer_variables  # noqa: E402
+from librelane.steps.openroad import GlobalRouting  # noqa: E402
+
+
+@Step.factory.register()
+class RepairGuides(OdbpyStep):
+    """Adds the bridge guide the detailed router cannot infer: a box on the
+    neighbouring routing layer over every adjacent-track overlap of a routing
+    layer that no routing-layer guide crosses (Metal1 does not count)."""
+    id = "Project.RepairGuides"
+    name = "Repair Routing Guides"
+    config_vars = routing_layer_variables
+
+    def get_script_path(self):
+        return os.path.join(HERE, "odb_guide_repair.py")
+
+    def get_command(self) -> List[str]:
+        return super().get_command() + ["--min-layer", self.config["RT_MIN_LAYER"], "--max-layer", self.config["RT_MAX_LAYER"]]
+
+
+@Step.factory.register()
+class RerouteAndRepairGuides(CompositeStep):
+    id = "Project.RerouteAndRepairGuides"
+    name = "Fresh Global Route and Guide Repair"
+    Steps = [GlobalRouting, RepairGuides]

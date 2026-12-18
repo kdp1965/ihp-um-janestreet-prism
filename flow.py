@@ -61,7 +61,14 @@ def main():
         scl="sg13cmos5l_stdcell",
         config_override_strings=override(),
     )
-    flow.start(tag=tag, _force_run_dir=os.path.join(HERE, "runs", tag))
+    # optional: FROM_STEP=<step id> INITIAL_STATE=<state_out.json> starts the
+    # flow at that step on another run's state (e.g. its synthesized netlist)
+    kwargs = {}
+    if os.environ.get("FROM_STEP"):
+        from librelane.state import State
+        kwargs["frm"] = os.environ["FROM_STEP"]
+        kwargs["with_initial_state"] = State.loads(open(os.environ["INITIAL_STATE"]).read())
+    flow.start(tag=tag, _force_run_dir=os.path.join(HERE, "runs", tag), **kwargs)
 
 
 if __name__ == "__main__":
