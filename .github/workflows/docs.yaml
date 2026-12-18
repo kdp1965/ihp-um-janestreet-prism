@@ -16,5 +16,4 @@ jobs:
       - name: Build docs
         uses: TinyTapeout/tt-gds-action/docs@ttihp27a
         with:
-          tools-repo: kdp1965/tt-support-tools
-          tools-ref: cmos-8x4
+          pdk: ihp-sg13cmos5l
