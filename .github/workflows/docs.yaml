@@ -14,7 +14,7 @@ jobs:
           submodules: recursive
 
       - name: Build docs
-        uses: TinyTapeout/tt-gds-action/docs@ihp-cmos5l
+        uses: TinyTapeout/tt-gds-action/docs@ttihp27a
         with:
           tools-repo: kdp1965/tt-support-tools
           tools-ref: cmos-8x4
