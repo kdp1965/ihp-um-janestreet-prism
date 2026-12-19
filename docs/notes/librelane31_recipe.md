@@ -55,14 +55,25 @@ saved state at any time.
   the rejections to zero on every plan tried.
 - `TIMING_VIOLATION_CORNERS` `*typ*`: the 3.1 PDK config checks every
   corner, and the slow corner has always been negative on this design.
+- `GRT_RESIZER_ALLOW_SETUP_VIOS` and a post-route hold margin of 0.08
+  (t31_60a, the 60 MHz RTL): the 3.1 resizer steps load every STA corner
+  whatever `PNR_CORNERS` says, and `repair_timing -hold` refuses a path
+  whose setup slack is negative at any of them.  The slow corner is
+  negative on this design, so one hold path (shard 1's FIFO pop word, 5 ps
+  short at the fast corner on the extracted parasitics) was never buffered,
+  and widening the margin alone (t31_60h, 0.12) changed nothing on it.
+  Allowing setup violations in the hold repair buffered it and kept the
+  full setup repair.  `RSZ_CORNERS` typ + fast, the other way to hide the
+  slow corner, is a trap: the resizers then did almost no setup repair and
+  the typical corner ended at -4.9 ns (t31_60c).
 
 ## Numbers
 
-| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) |
-|---|---|---|
-| global-routing overflow | 28365 | 12402 |
-| router closed at iteration | 34 / 14 / 7 | 49 / 13 |
-| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % |
-| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 |
-| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 |
-| DRC, LVS, antenna | 0 | 0 |
+| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) | 3.1, 60 MHz RTL (t31_60a) |
+|---|---|---|---|
+| global-routing overflow | 28365 | 12402 | 11048 |
+| router closed at iteration | 34 / 14 / 7 | 49 / 13 | 52 / 61 / 67 |
+| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % | 72094 / 73.52 % |
+| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 | +0.766 / +1.207 / -6.426 |
+| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 | +0.004 / +0.173 |
+| DRC, LVS, antenna | 0 | 0 | 0 |
