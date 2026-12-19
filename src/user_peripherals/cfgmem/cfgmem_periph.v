@@ -22,7 +22,7 @@ module cfgmem_periph
    parameter WIDTH = 1
  )
 (
-    input             clk,          // Clock - the TinyQV project clock is normally set to 64MHz.
+    input             clk,          // Clock - this project's clock is 60 MHz (TinyQV's default is 64).
     input             rst_n,        // Reset_n - low to reset.
                
     output     [7:0]  uo_out,       // The output PMOD.  Each wire is only connected if this peripheral is selected.

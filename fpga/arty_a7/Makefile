@@ -18,7 +18,7 @@
 #                   Ctrl-] leaves it, Ctrl-X leaves mpremote)
 VIVADO     ?= vivado
 PART       ?= xc7a35ticsg324-1L
-CLK_MHZ    ?= 60          # 60 (the Ethernet chroma), 64 (info.yaml), 50, 40, 32
+CLK_MHZ    ?= 60          # 60 (info.yaml, the Ethernet chroma), 64 (TinyQV's default), 50, 40, 32
 HOST       ?= andromeda2
 SETTINGS   ?= ~/xilinx/Vivado/2024.1/settings64.sh
 REMOTE_DIR ?= projects/tiny-tapeout/ihp-um-janestreet-prism-fpga

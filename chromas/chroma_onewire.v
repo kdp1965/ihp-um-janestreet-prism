@@ -5,8 +5,8 @@
 // buffer: cond_out[0] = 1 pulls DQ low, the line level comes back on
 // ui_in[0] (the shifter input).  Standard-speed timing from two timers:
 //
-//   count1  = one unit u (PRELOAD + 1 clocks; 5.5 us = PRELOAD 351 at
-//             64 MHz), counted in count2 against COMPARE = 12 (66 us):
+//   count1  = one unit u (PRELOAD + 1 clocks; 5.5 us = PRELOAD 329 at
+//             60 MHz), counted in count2 against COMPARE = 12 (66 us):
 //             write-0 low, the slot length and the presence sample
 //   timer 2 = the reset pulse: PRELOAD2 = 480 us with restart on entry
 //             into RESET_LOW (T2_RELOAD | T2_STATE(1), free-running), so

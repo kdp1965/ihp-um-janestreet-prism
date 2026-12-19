@@ -255,7 +255,7 @@ class Ws2812Test(PrismTest):
     async def drive(self, base, irq_mask, slave):
         ''' Drive the ws2812 chroma in the shard whose window is at base '''
         tqv, bench = self.tqv, self.bench
-        await tqv.write_byte_reg(REG_COMPARE + base, 51)          # 0.8 us at 64 MHz
+        await tqv.write_byte_reg(REG_COMPARE + base, 51)          # 0.85 us at 60 MHz
         await tqv.write_byte_reg(REG_COMM + base, 26)             # 0.4 us
         await tqv.write_word_reg(REG_PRELOAD + base, 0x00FF5367)  # GRB data
         bench.chroma = 'ws2812'
@@ -2541,7 +2541,7 @@ class EthernetRxTest(PrismTest):
         checking the bytes and the CRC32 residue.  A link pulse first (no
         frame), a 64-byte frame, a 300-byte frame from a line 8% slower than
         the clock, a frame with a bad FCS.  Then double-edge sampling
-        (CFG3[9], half clocks per half bit): a 12% slow frame at 64 MHz, and
+        (CFG3[9], half clocks per half bit): a 12% slow frame at 60 MHz, and
         a 50 MHz clock (2.5 clocks per half bit, hb = 5) with a slow line. '''
     name = "ethernet rx"
 

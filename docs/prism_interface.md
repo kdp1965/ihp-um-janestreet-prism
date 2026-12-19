@@ -1282,7 +1282,7 @@ from the SRAM FIFO, a steady 16-clock TXC) and `test_hdlc_loop` (the
 transmitter in shard 1 looped back into the receiver in shard 0, three
 frames with both interrupts and F0 = good, then two more at 10-clock bits).
 The transmitter's decisions after a falling edge take five clocks, so its
-shortest half bit is PRELOAD = 4: 10-clock bits, 6.4 Mb/s at 64 MHz, and
+shortest half bit is PRELOAD = 4: 10-clock bits, 6.0 Mb/s at 60 MHz, and
 the receiver keeps up with that in the loopback.  Not in v1:
 residue bits (frames that are not whole bytes report a bad FCS), address
 filtering, the 32-bit FCS, NRZI, an abort on transmit underrun, mark idle
@@ -1804,14 +1804,18 @@ on the raw pin, then a two-flop synchroniser for each of the two samples
 so their order into the recoverer is fixed whatever CFG0's input sync
 setting, and `prism_mrx` processes the two samples of a clock one after
 the other with the blanking interval counted in half clocks.  [7:4] then
-holds half clocks per half bit: 6 at 64 MHz, 5 at 50 MHz.  Nothing
+holds half clocks per half bit: 6 at 60 MHz, 5 at 50 MHz.  Nothing
 downstream changes; bits still reach the FSM one per bit time.  The gain
-is edge resolution, 7.8 ns instead of 15.6 ns at 64 MHz, which doubles
-the tight side of the recoverer's margin (the bit-boundary edge has to
-fall inside the blanking window, the next mid-bit edge outside it):
+is edge resolution, 8.3 ns instead of 16.7 ns at 60 MHz, which widens
+the boundary-edge side of the recoverer's margin by half (the bit-boundary
+edge has to fall inside the blanking window, the next mid-bit edge outside
+it; the blanking is hb + hb/2 samples, a sample period is lost to
+granularity on the mid-bit side):
 
 | Sampling                                  | Boundary-edge margin | Mid-bit-edge margin |
 |-------------------------------------------|----------------------|---------------------|
+| 60 MHz single edge, hb = 3                | 17 ns                | 17 ns               |
+| 60 MHz both edges, hb = 6                 | 25 ns                | 17 ns               |
 | 64 MHz single edge, hb = 3                | 12.5 ns              | 22 ns               |
 | 64 MHz both edges, hb = 6                 | 20 ns                | 22 ns               |
 | 50 MHz single edge, hb = 2                | 10 ns                | 20 ns               |
@@ -2094,7 +2098,7 @@ bytes to send, the first one the address with R/W = 0; CONST K0 holds
 the address with R/W = 1 for a read; COMPARE (+0x11) the number of
 bytes to read, 0 for none; CFG2[3:0] = 14 puts flag2 on input 16 (the
 FSM's "read phase" flag, set with OUT_LATCH / OUT_FLAG2 when it loads
-K0); PRELOAD = the SCL phase length minus one (212 at 64 MHz for about
+K0); PRELOAD = the SCL phase length minus one (199 at 60 MHz for
 100 kHz).  host_in[0] = 1 starts a transaction: START, every FIFO B
 byte followed by the slave's ACK, then if COMPARE is not 0 a repeated
 START (the first START if FIFO B was empty), K0, and COMPARE bytes read
@@ -2227,7 +2231,7 @@ Test: `test_i2c_slave` with the `I2cMaster` model in `models.py`
 `read_byte` / `send_stop`): a 3-byte write, a NAK for another address, a
 3-byte read ending in NAK, 0xFF from an empty FIFO B, a register write
 with a repeated START and a 2-byte read, and the same at an 8-clock
-half period (4 MHz SCL at 64 MHz).  Harden run 16 (the edge-swap bit is
+half period (3.75 MHz SCL at 60 MHz).  Harden run 16 (the edge-swap bit is
 the only RTL change since run 15): routing 0 in 19 passes, the fastest
 of any run, plus a clean re-route; KLayout DRC 0, LVS clean, antenna 0,
 80 power ports legal; timing and area in the memory notes and the run's
@@ -2320,7 +2324,7 @@ CS and runs the frame and clearing it ends the frame with a CS hold and
 the host interrupt.  Per width the host also sets CFG0 shift_in_sel (2
 = MISO on ui_in[2] for single, 1 = IO0..IO3 on ui_in[4:1] for quad) and
 COMM_PINS (single: uo_out[4] <- comm[7]; quad: uo_out[4+k] <- comm[4+k]).
-PRELOAD is half the SCLK period minus one, 0 giving 32 MHz at 64 MHz.
+PRELOAD is half the SCLK period minus one, 0 giving 30 MHz at 60 MHz.
 Two ordering rules follow from the FSM acting the moment it can: set the
 width before pushing a byte (a byte goes out as soon as it lands in FIFO
 B), and set COMPARE after the pushes (or before asserting the frame),
@@ -2351,7 +2355,7 @@ one external open-drain buffer: cond_out[0] on uo_out[1] pulls DQ low
 (1 = low) and the line level comes back on ui_in[0], the shifter input.
 Bits go LSB first (SHIFT_DIR = 1).  1-Wire needs five different
 durations at standard speed and the chroma gets them from two timers:
-count1 is one unit u of 5.5 us (PRELOAD 351 at 64 MHz) and count2 counts
+count1 is one unit u of 5.5 us (PRELOAD 329 at 60 MHz) and count2 counts
 units against COMPARE = 12, so 12u = 66 us is the write-0 low, the slot
 length and the presence sample point, single units come from state
 sequencing (write-1 low 1u, read low 1u then the DQ sample by the shift

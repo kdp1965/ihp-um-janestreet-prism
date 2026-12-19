@@ -23,7 +23,7 @@ async def receive_string(dut, str):
             assert dut.uart_tx.value == 0
         
         uart_byte = ord(char)
-        bit_time = 8680
+        bit_time = 556 * 16.666   # the UART's reset divider (555) is TinyQV's 115200-at-64-MHz value: 108 kbaud at 60 MHz
         await Timer(bit_time / 2, "ns")
         assert dut.uart_tx.value == 0
         for i in range(8):
@@ -46,7 +46,7 @@ async def read_string(dut):
             assert dut.uart_tx.value == 0
         
         uart_byte = 0
-        bit_time = 8680
+        bit_time = 556 * 16.666   # the UART's reset divider (555) is TinyQV's 115200-at-64-MHz value: 108 kbaud at 60 MHz
         await Timer(bit_time / 2, "ns")
         assert dut.uart_tx.value == 0
         for i in range(8):
@@ -63,7 +63,7 @@ async def test_hello(dut):
     dut._log.debug("Start")
   
     # Our example module doesn't use clock and reset, but we show how to use them here anyway.
-    clock = Clock(dut.clk, 15.624, units="ns")
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     for latency in range(1, 4):

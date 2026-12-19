@@ -228,13 +228,13 @@ async def read_byte(dut, reg, expected_val):
   await send_instr(dut, InstructionSW(tp, reg, 0x18).encode())
 
   start_nops(dut)
-  for i in range(80):
+  for i in range(400):            # up to 2 us for the start bit (the store takes a few more ns per clock at 60 MHz than the old 400 ns allowed)
       if dut.debug_uart_tx.value == 0:
           break
       else:
           await Timer(5, "ns")
   assert dut.debug_uart_tx.value == 0
-  bit_time = 250
+  bit_time = 16 * 16.666   # the debug UART divides the clock by 16 (CLK_HZ 64 MHz / 4 Mbaud in project.v): 3.75 Mbaud at 60 MHz
   await Timer(bit_time / 2, "ns")
   assert dut.debug_uart_tx.value == 0
   for i in range(8):

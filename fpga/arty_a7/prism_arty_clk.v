@@ -1,10 +1,10 @@
 // The Arty's 100 MHz oscillator to the project clock through an MMCM.
-// CLK_MHZ picks the setting: 64 (info.yaml's clock), 60 (the Ethernet
-// chroma's), 50, 40 or 32.  clk25 is the Ethernet PHY's 25 MHz reference.
+// CLK_MHZ picks the setting: 60 (info.yaml's clock, the Ethernet
+// chroma's), 64 (TinyQV's default), 50, 40 or 32.  clk25 is the Ethernet PHY's 25 MHz reference.
 // Under Verilator (lint) a divide-by-two and a divide-by-four stand in.
 module prism_arty_clk
 #(
-   parameter CLK_MHZ = 64
+   parameter CLK_MHZ = 60
 )
 (
    input  wire    clk_in,

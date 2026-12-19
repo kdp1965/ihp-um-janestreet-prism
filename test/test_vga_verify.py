@@ -22,8 +22,8 @@ from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, Timer, First
 from test_util import reset
 
-CLK_PERIOD_NS = 15.624                 # 64 MHz
-DEBUG_UART_BIT_NS = CLK_PERIOD_NS * 16 # debug UART is 4 Mbaud at 64 MHz
+CLK_PERIOD_NS = 16.666                 # 60 MHz
+DEBUG_UART_BIT_NS = CLK_PERIOD_NS * 16 # debug UART is clock/16: 3.75 Mbaud at 60 MHz
 CHAR_TIMEOUT_NS = 40_000_000           # 40 ms of silence = program is stuck
 
 LINE, UNIT, BYTES = 2400, 12, 160      # clocks per line, per pixel byte; bytes per line

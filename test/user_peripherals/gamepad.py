@@ -32,7 +32,7 @@ async def send(dut, value, bits=24, latch=True, half=5):
 
 @cocotb.test()
 async def test_gamepad(dut):
-    clock = Clock(dut.clk, 15.624, units="ns")
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     tqv = TinyQV(dut, PERIPHERAL_NUM)

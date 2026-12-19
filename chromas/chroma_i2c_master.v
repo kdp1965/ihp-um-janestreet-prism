@@ -7,7 +7,7 @@
 // an unset output releases the bus), and the line levels come back on
 // ui_in pins.  Standard-mode timing from count1: every SCL phase lasts
 // PRELOAD + 1 clocks (SCL low = 2 phases, SDA changing mid-way; SCL high
-// = 1 phase; at 64 MHz PRELOAD = 212 gives ~100 kHz).  No clock
+// = 1 phase; at 60 MHz PRELOAD = 199 gives 100 kHz).  No clock
 // stretching support, no arbitration.
 //
 //   PRISM_SIGNAL    TT Pin        Function

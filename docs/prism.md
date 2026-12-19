@@ -619,7 +619,7 @@ and every mid-bit edge re-times the decoder; the level after the accepted
 edge is the bit.  With [8] the shifter takes that bit as its input, and
 "bit valid" is slot code 15, sticky until the FSM's shift consumes it, so a
 two-state receive loop never misses a bit.  With [9] the pin is sampled on
-both clock edges and [7:4] counts half clocks per half bit (6 at 64 MHz, 5
+both clock edges and [7:4] counts half clocks per half bit (6 at 60 MHz, 5
 at 50 MHz), doubling the edge resolution; 10BASE-T receive keeps its margin
 down to a 50 MHz tile clock.
 

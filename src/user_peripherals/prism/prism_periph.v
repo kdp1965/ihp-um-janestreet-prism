@@ -48,7 +48,7 @@
 //     +0x3C  CFG3     Manchester bit recoverer (prism_mrx.v): [2:0] receive pin (PRISM input 0-6), [3] enable,
 //                     [7:4] clocks per half bit, [8] shifter input = the recovered bit (slot code 15 = bit valid),
 //                     [9] double-edge sampling: the pin is sampled on both clock edges and [7:4] counts half
-//                     clocks per half bit (6 at 64 MHz, 5 at 50 MHz).
+//                     clocks per half bit (6 at 60 MHz, 5 at 50 MHz).
 //                     [11] 32-bit FIFO access through FIFO32 (+0x54), see there
 //                     [13:12] k: the sampler's timer action presets count1 to PRELOAD >> k instead of
 //                     loading it (with count1 counting up and wrapping at PRELOAD the terminal count is a
@@ -191,7 +191,7 @@ module tqvp_prism
     parameter FIFO_AW_B = 4
 )
 (
-    input             clk,          // Clock - the TinyQV project clock is normally set to 64MHz.
+    input             clk,          // Clock - this project's clock is 60 MHz (TinyQV's default is 64).
     input             rst_n,        // Reset_n - low to reset.
     input      [7:0]  ui_in,        // The input PMOD, 2-flop synchronized (project.v).  ui_in[7] is normally UART RX.
     input      [7:0]  ui_in_1ff,    // The input PMOD after one synchronizer flop

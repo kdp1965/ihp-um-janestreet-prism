@@ -33,7 +33,7 @@
 //   - per width the host also sets CFG0 shift_in_sel (2 = MISO on ui_in[2]
 //     for single, 1 = IO0..IO3 on ui_in[4:1] for quad) and COMM_PINS
 //     (single: uo_out[4] <- comm[7]; quad: uo_out[4+k] <- comm[4+k])
-//   - PRELOAD = half SCLK period - 1 (0 = 32 MHz at 64 MHz)
+//   - PRELOAD = half SCLK period - 1 (0 = 30 MHz at 60 MHz)
 //
 // The pop / K load "counts one" (comm_load_one), so shift_term marks the
 // last bit or nibble of a byte in both widths; the shift that ends it is

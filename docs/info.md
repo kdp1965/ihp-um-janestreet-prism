@@ -669,7 +669,7 @@ and every mid-bit edge re-times the decoder; the level after the accepted
 edge is the bit.  With [8] the shifter takes that bit as its input, and
 "bit valid" is slot code 15, sticky until the FSM's shift consumes it, so a
 two-state receive loop never misses a bit.  With [9] the pin is sampled on
-both clock edges and [7:4] counts half clocks per half bit (6 at 64 MHz, 5
+both clock edges and [7:4] counts half clocks per half bit (6 at 60 MHz, 5
 at 50 MHz), doubling the edge resolution; 10BASE-T receive keeps its margin
 down to a 50 MHz tile clock.
 
@@ -1057,7 +1057,7 @@ MTIMECMP by less than 2^30 microseconds.
 **Bring-up** is TinyQV's: load a program image into flash, reset (rst_n high
 then low so the design sees a falling edge; program the flash and leave it in
 continuous read mode and the PSRAMs in QPI mode; drive the QSPI chip selects
-high with SD1:SD0 set to the read latency in cycles, 2 at 64 MHz; clock at
+high with SD1:SD0 set to the read latency in cycles, 2 at 60 MHz; clock at
 least 8 times and stop with the clock high; release the QSPI lines; raise
 rst_n; then clock normally).  The RP2040 on the Tiny Tapeout demo board does
 this from MicroPython.  Build programs with the

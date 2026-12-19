@@ -20,7 +20,7 @@ from test_util import reset, start_read, send_instr, start_nops, stop_nops, read
 async def test_start(dut):
   dut._log.info("Start")
   
-  clock = Clock(dut.clk, 15.624, units="ns")
+  clock = Clock(dut.clk, 16.666, units="ns")
   cocotb.start_soon(clock.start())
 
   # Reset
@@ -39,7 +39,7 @@ async def test_start(dut):
   await send_instr(dut, InstructionSW(tp, x1, 0x80).encode())
 
   start_nops(dut)
-  bit_time = 8680
+  bit_time = 556 * 16.666   # the UART's reset divider (555) is TinyQV's 115200-at-64-MHz value: 108 kbaud at 60 MHz
   await Timer(bit_time / 2, "ns")
   assert dut.uart_tx.value == 0
   for i in range(8):
@@ -205,7 +205,7 @@ async def test_start(dut):
 async def test_timer(dut):
     dut._log.info("Start")
 
-    clock = Clock(dut.clk, 15.624, units="ns")
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     mhz_clock = Clock(dut.mhz_clk, 1000, units="ns")
@@ -248,7 +248,7 @@ async def test_timer(dut):
     while dut.qspi_flash_select.value == 0:
         cur_time = get_sim_time("ns") - start_time
         await send_instr(dut, InstructionADDI(x0, x0, 0).encode(), cur_time > 19300)
-        assert cur_time <= 20500
+        assert cur_time <= 22000   # mtime counts 64-clock units, 1.067 us at the 60 MHz clock: timecmp 20 is 21.3 us, taken at 21.9 us
 
     await ClockCycles(dut.clk, 2)
     await start_read(dut, 8)
@@ -259,7 +259,7 @@ async def test_timer(dut):
 async def test_csr(dut):
     dut._log.info("Start")
     
-    clock = Clock(dut.clk, 15.624, units="ns")
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     # Reset
@@ -282,7 +282,7 @@ async def test_csr(dut):
 async def test_debug_reg(dut):
   dut._log.info("Start")
   
-  clock = Clock(dut.clk, 15.624, units="ns")
+  clock = Clock(dut.clk, 16.666, units="ns")
   cocotb.start_soon(clock.start())
 
   # Reset
@@ -315,7 +315,7 @@ async def test_debug_reg(dut):
 async def test_load_bug(dut):
   dut._log.info("Start")
   
-  clock = Clock(dut.clk, 15.624, units="ns")
+  clock = Clock(dut.clk, 16.666, units="ns")
   cocotb.start_soon(clock.start())
 
   # Reset
@@ -350,7 +350,7 @@ async def test_load_bug(dut):
 async def test_load_throughput(dut):
     dut._log.info("Start")
 
-    clock = Clock(dut.clk, 15.624, units="ns")
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     # Reset
@@ -618,7 +618,7 @@ ops_alu = [
 async def test_random_alu(dut):
     dut._log.info("Start")
   
-    clock = Clock(dut.clk, 15.624, units="ns")
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     # Reset
@@ -913,7 +913,7 @@ ops = [
 async def test_random(dut):
     dut._log.info("Start")
   
-    clock = Clock(dut.clk, 15.624, units="ns")
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     # Reset

@@ -20,7 +20,7 @@
 // clock edge and both samples arrive here in time order, `line_h` (the
 // falling-edge sample) then `line`.  The recoverer processes them one
 // after the other in the same clock, and `hb` and the blanking interval
-// then count half clocks (hb = 6 at 64 MHz, 5 at 50 MHz): twice the edge
+// then count half clocks (hb = 6 at 60 MHz, 5 at 50 MHz): twice the edge
 // resolution for the same line rate.
 `default_nettype none
 module prism_mrx

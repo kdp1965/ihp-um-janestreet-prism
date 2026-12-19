@@ -11,7 +11,10 @@ from tqv import TinyQV
 
 PERIPHERAL_NUM = 2
 
-async def expect_byte(dut, uart_byte, tx_pin=None, bit_time=8680):
+# the default bit time is the UART's reset divider (555, TinyQV's 115200 at 64 MHz) at the 60 MHz clock: 108 kbaud
+RESET_BIT_NS = 556 * 16.666
+
+async def expect_byte(dut, uart_byte, tx_pin=None, bit_time=RESET_BIT_NS):
     if tx_pin is None:
         tx_pin = dut.uart_tx
 
@@ -29,7 +32,7 @@ async def expect_byte(dut, uart_byte, tx_pin=None, bit_time=8680):
 # check_rts = 0, no checking
 # check_rts = 1, check stays low
 # cehck_rts = 2, check goes high after start bit
-async def send_byte(dut, val, check_rts=1, rx_pin=None, rts_pin=None, bit_time=8680):
+async def send_byte(dut, val, check_rts=1, rx_pin=None, rts_pin=None, bit_time=RESET_BIT_NS):
     if rx_pin is None:
         rx_pin = dut.uart_rx
     if rts_pin is None:
@@ -56,8 +59,8 @@ async def send_byte(dut, val, check_rts=1, rx_pin=None, rts_pin=None, bit_time=8
 async def test_basic(dut):
     dut._log.info("Start")
 
-    # Set the clock frequency to 64MHz
-    clock = Clock(dut.clk, 15.624, units="ns")
+    # Set the clock frequency to 60MHz
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     tqv = TinyQV(dut, PERIPHERAL_NUM)
@@ -128,8 +131,8 @@ async def test_basic(dut):
 async def test_divider(dut):
     dut._log.info("Start")
 
-    # Set the clock frequency to 64MHz
-    clock = Clock(dut.clk, 15.624, units="ns")
+    # Set the clock frequency to 60MHz
+    clock = Clock(dut.clk, 16.666, units="ns")
     cocotb.start_soon(clock.start())
 
     tqv = TinyQV(dut, PERIPHERAL_NUM)
@@ -138,7 +141,7 @@ async def test_divider(dut):
     await tqv.reset(initial_ui_in=0x80)
 
     for baud in (9600, 1000000, 57600):
-        divider = 64000000 // baud
+        divider = 60000000 // baud
         bit_time = 1000000000 // baud
         dut._log.info(f"Test {baud} baud, divider {divider}")
 
