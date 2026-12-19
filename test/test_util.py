@@ -234,7 +234,7 @@ async def read_byte(dut, reg, expected_val):
       else:
           await Timer(5, "ns")
   assert dut.debug_uart_tx.value == 0
-  bit_time = 16 * 16.666   # the debug UART divides the clock by 16 (CLK_HZ 64 MHz / 4 Mbaud in project.v): 3.75 Mbaud at 60 MHz
+  bit_time = 15 * 16.666   # the debug UART: 4 Mbaud = 15 clocks per bit at 60 MHz (project.v)
   await Timer(bit_time / 2, "ns")
   assert dut.debug_uart_tx.value == 0
   for i in range(8):

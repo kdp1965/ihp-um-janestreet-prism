@@ -22,7 +22,7 @@ async def receive_string(dut, str):
             assert dut.uart_tx.value == 0
         
         uart_byte = ord(char)
-        bit_time = 556 * 16.666   # the UART's reset divider (555) is TinyQV's 115200-at-64-MHz value: 108 kbaud at 60 MHz
+        bit_time = 521 * 16.666   # 115200 baud: the UART's reset divider 520 at the 60 MHz clock
         await Timer(bit_time / 2, "ns")
         assert dut.uart_tx.value == 0
         for i in range(8):

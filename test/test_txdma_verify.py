@@ -19,7 +19,7 @@ from cocotb.triggers import FallingEdge, Timer, First
 from test_util import reset
 
 CLK_PERIOD_NS = 16.666                 # 60 MHz
-DEBUG_UART_BIT_NS = CLK_PERIOD_NS * 16 # debug UART is clock/16: 3.75 Mbaud at 60 MHz
+DEBUG_UART_BIT_NS = CLK_PERIOD_NS * 15 # debug UART is 4 Mbaud: 15 clocks per bit at 60 MHz
 CHAR_TIMEOUT_NS = 40_000_000           # 40 ms of silence = program is stuck
 RX_WAIT_LIMIT = 400                    # clocks: one TX burst plus a CPU transaction
 

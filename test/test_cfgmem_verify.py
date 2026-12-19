@@ -16,7 +16,7 @@ from cocotb.triggers import ClockCycles, RisingEdge, FallingEdge, Timer, First
 from test_util import reset
 
 CLK_PERIOD_NS = 16.666                 # 60 MHz
-DEBUG_UART_BIT_NS = CLK_PERIOD_NS * 16 # debug UART is clock/16: 3.75 Mbaud at 60 MHz
+DEBUG_UART_BIT_NS = CLK_PERIOD_NS * 15 # debug UART is 4 Mbaud: 15 clocks per bit at 60 MHz
 CHAR_TIMEOUT_NS = 20_000_000           # 20 ms of silence = program is stuck
 
 INPUT_VALUE = 0x00BEEF                 # what the 74165 model presents

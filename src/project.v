@@ -401,7 +401,7 @@ module tt_um_pettit_js_prism (
         end
     end
 
-    uart_tx #(.CLK_HZ(64_000_000), .BIT_RATE(4_000_000)) i_debug_uart_tx(
+    uart_tx #(.CLK_HZ(60_000_000), .BIT_RATE(4_000_000)) i_debug_uart_tx(
         .clk(clk),
         .resetn(rst_peri_n),
         .uart_txd(debug_uart_txd),
@@ -410,15 +410,17 @@ module tt_um_pettit_js_prism (
         .uart_tx_busy(debug_uart_tx_busy) 
     );
 
+    // One pulse per microsecond at the 60 MHz project clock (TinyQV's
+    // free-running 6-bit counter was the 64 MHz version).
     reg [5:0] time_count;
     always @(posedge clk) begin
-        if (!rst_reg_n) begin
+        if (!rst_reg_n || time_pulse) begin
             time_count <= 0;
         end else begin
             time_count <= time_count + 1;
         end
     end
-    assign time_pulse = time_count == 6'h3f;
+    assign time_pulse = time_count == 6'd59;
 
     // Debug
     always @(posedge clk) begin

@@ -11,8 +11,8 @@ from tqv import TinyQV
 
 PERIPHERAL_NUM = 2
 
-# the default bit time is the UART's reset divider (555, TinyQV's 115200 at 64 MHz) at the 60 MHz clock: 108 kbaud
-RESET_BIT_NS = 556 * 16.666
+# the default bit time is the UART's reset divider (520: 115200 baud) at the 60 MHz clock
+RESET_BIT_NS = 521 * 16.666
 
 async def expect_byte(dut, uart_byte, tx_pin=None, bit_time=RESET_BIT_NS):
     if tx_pin is None:

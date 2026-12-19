@@ -7,9 +7,9 @@
 
 // UART peripheral - this wraps both TX and RX UART
 module tqvp_uart_wrapper #(parameter 
-    DIVIDER_REG_LEN = 13        // Enough to allow baud rates down to 9600 at 64MHz clock
+    DIVIDER_REG_LEN = 13        // Enough to allow baud rates down to 9600 at 60MHz clock
     )(
-    input         clk,          // Clock - the TinyQV project clock is normally set to 64MHz.
+    input         clk,          // Clock - this project's clock is 60 MHz (TinyQV's default is 64).
     input         rst_n,        // Reset_n - low to reset.
 
     input  [7:0]  ui_in,        // The input PMOD, always available.  Note that ui_in[7] is normally used for UART RX.
@@ -35,7 +35,7 @@ module tqvp_uart_wrapper #(parameter
     reg [DIVIDER_REG_LEN-1:0] baud_divider;
     always @(posedge clk) begin
         if (!rst_n) begin
-            baud_divider <= 555;  // Reset to correct divider for 115200 baud at 64MHz.
+            baud_divider <= 520;  // Reset to correct divider for 115200 baud at 60MHz (60e6 / 115200).
         end else begin
             if (address == 6'h8) begin
                 if (data_write_n != 2'b11)              baud_divider[7:0]   <= data_in[7:0];

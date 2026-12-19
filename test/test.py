@@ -39,7 +39,7 @@ async def test_start(dut):
   await send_instr(dut, InstructionSW(tp, x1, 0x80).encode())
 
   start_nops(dut)
-  bit_time = 556 * 16.666   # the UART's reset divider (555) is TinyQV's 115200-at-64-MHz value: 108 kbaud at 60 MHz
+  bit_time = 521 * 16.666   # 115200 baud: the UART's reset divider 520 at the 60 MHz clock
   await Timer(bit_time / 2, "ns")
   assert dut.uart_tx.value == 0
   for i in range(8):
@@ -248,7 +248,7 @@ async def test_timer(dut):
     while dut.qspi_flash_select.value == 0:
         cur_time = get_sim_time("ns") - start_time
         await send_instr(dut, InstructionADDI(x0, x0, 0).encode(), cur_time > 19300)
-        assert cur_time <= 22000   # mtime counts 64-clock units, 1.067 us at the 60 MHz clock: timecmp 20 is 21.3 us, taken at 21.9 us
+        assert cur_time <= 21000   # timecmp 20 fires at the 20 us tick; the latency after it depends on the clock's phase against the NOP stream (about 0.6 us seen)
 
     await ClockCycles(dut.clk, 2)
     await start_read(dut, 8)

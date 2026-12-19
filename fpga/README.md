@@ -4,6 +4,11 @@
 (XC7A35T) with Vivado, with the Tiny Tapeout QSPI Pmod on JC.  Status
 2026-12-10: TinyQV runs `test/hello.hex` from the Pmod's flash at 60 MHz and
 prints on the USB-UART; PRISM itself has not been exercised on the board.
+`arty_a7/bitstreams/prism_arty_rtl60.bit` (2026-12-18) is the build of the RTL
+with its constants set for 60 MHz (the UART's reset divider, the debug UART,
+the microsecond tick); it has not been loaded on a board yet.
+`prism_arty_rewind60c.bit` is the previous build, with TinyQV's 64 MHz
+constants.
 
 What differs from the chip:
 
@@ -18,8 +23,9 @@ What differs from the chip:
   the build works from a copy of `src/` in `build/src` with that directive
   removed.
 - Clock: the 100 MHz oscillator through an MMCM, `CLK_MHZ` = 60 (default),
-  64, 50, 40 or 32.  TinyQV's UART divider is fixed for 115200 baud at
-  64 MHz, so at 60 MHz the USB-UART runs at **108108 baud**.
+  64, 50, 40 or 32.  The UART's reset divider, the debug UART and the
+  microsecond tick are set for 60 MHz; at another CLK_MHZ the USB-UART
+  baud rate, the debug port and mtime scale with it.
 - Timing: `prism_arty_mcp.tcl` is `src/base.sdc`'s project exceptions on the
   Vivado netlist.  60 MHz does not close at the slow corner (-1L part): -2.0
   to -2.9 ns over nine builds (`sweep.tcl`, the `PRISM_*` knobs of

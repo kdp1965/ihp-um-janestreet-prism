@@ -12,7 +12,7 @@
 `default_nettype none
 
 module tqvp_uart_rx #(parameter 
-    COUNT_REG_LEN = 13,        // Enough to allow baud rates down to 9600 at 64MHz clock
+    COUNT_REG_LEN = 13,        // Enough to allow baud rates down to 9600 at 60MHz clock
     PAYLOAD_BITS = 8,          // Number of data bits recieved per UART packet.
     STOP_BITS    = 1           // Number of stop bits indicating the end of a packet.
 ) (
