@@ -96,7 +96,10 @@ prints its output.  `debug` switches the USB-UART to the debug UART
 plays line bytes the host loaded (`J` packets: `inject_load`, `inject_fire`
 in `prism_eth.py`) onto `ui_in[3]`, Manchester coded, and `board_test.py`
 fires the ring test's three frames (the second with a wrong FCS) when the
-program prints "ETH INJECT".  At 60 MHz, build at -2.26 ns:
+program prints "ETH INJECT".  The three *_verify programs turn the link
+pulses off; `ethwire` and `ethsniff` leave timer 2 running (16 ms) so a
+real partner on the test board's RJ45 brings the link up.  At 60 MHz,
+build at -2.26 ns:
 
 | program | mode | result |
 |---|---|---|
@@ -107,3 +110,5 @@ program prints "ETH INJECT".  At 60 MHz, build at -2.26 ns:
 | sdk_check | debug | pass=51 fail=0 |
 | ethloop_verify | loop | pass=26 fail=0 |
 | ethring_verify | loop | pass=30 fail=0 (the "ETH INJECT" frames come from the bridge's generator) |
+| ethwire | debug | link pulses on, one broadcast frame a second for a real line (2026-12-20: a switch links at 10 Mbit, the frames reach a tcpdump on the LAN) |
+| ethsniff | debug | eth_rx + RX DMA ring on a real line: 41/41 LAN frames crc=OK in 25 s on the PRISM test board's RJ45 |
