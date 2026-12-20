@@ -578,6 +578,11 @@ Open:
     split correctly, 0 unknown.  The host resets the device every 1.1 s
     while enumeration fails (12 ms SE0), which the bridge sampler shows;
     after a reload the cable has to be re-plugged, the 1.5 k pull-up
-    hides the chip's reset from the hub.  Not exercised: OUT data stages,
-    STALL (the chroma has none), a second device on the same hub (no
-    address match).
+    hides the chip's reset from the hub.  Then on the Mac's dock (a
+    Bridgesil USB 2.1 hub, two levels deep, the Arty and a high-speed HID
+    device alongside): the identical 13-SETUP sequence, address 8,
+    configured, 4 merged pairs split, the Arty's console undisturbed.
+    Not exercised: OUT data stages, STALL (the chroma has none), a second
+    low-speed device on the same hub (no address match; a hub repeats
+    only low-speed traffic to a low-speed port, so high-speed neighbours
+    cannot trigger it).
