@@ -22,9 +22,10 @@ CLK_MHZ    ?= 60          # 60 (info.yaml, the Ethernet chroma), 64 (TinyQV's de
 HOST       ?= andromeda2
 SETTINGS   ?= ~/xilinx/Vivado/2024.1/settings64.sh
 REMOTE_DIR ?= projects/tiny-tapeout/ihp-um-janestreet-prism-fpga
-# prism_arty_rtl60.bit: 2026-12-18, the 60 MHz RTL constants (UART divider 520, debug UART 15
-# clocks per bit, microsecond tick); prism_arty_rewind60c.bit: 2026-12-13, TinyQV's 64 MHz constants
-BIT        ?= bitstreams/prism_arty_rtl60.bit
+# prism_arty_testboard.bit: 2026-12-19, the 60 MHz RTL with the Pmods in the PRISM test board's order
+# (JA uo_out, JB uio, JC ui_in); prism_arty_rtl60.bit: 2026-12-18, the same RTL with the earlier order
+# (JA ui_in, JB uo_out, JC uio); prism_arty_rewind60c.bit: 2026-12-13, TinyQV's 64 MHz constants
+BIT        ?= bitstreams/prism_arty_testboard.bit
 PYTHON     ?= python3
 MPREMOTE   ?= mpremote
 TT_PORT    ?= $(firstword $(wildcard /dev/cu.usbmodem*))

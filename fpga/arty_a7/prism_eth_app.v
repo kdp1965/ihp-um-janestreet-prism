@@ -8,7 +8,7 @@
 //
 //    I b0..b5   set the host register (little-endian): b0 the ui_in
 //               override value, b1 its mask (a 1 bit takes that ui_in bit
-//               from b0 instead of Pmod JA); b2..b5 spare
+//               from b0 instead of the ui_in Pmod); b2..b5 spare
 //    R          read
 //    S          subscribe: send an E datagram to this sender whenever the
 //               observed pins change (at most one every EVENT_GAP_US)
@@ -42,7 +42,7 @@
 //    1      flags: bit 0 subscribed, bit 1 the chip is in reset, bit 2 the
 //           flash bus is held, bits 7:4 this format's version, 3
 //    2..5   microseconds since reset
-//    6..11  the pins: uo_out, uio (the JC pins), uio_oe, ui_in (as the
+//    6..11  the pins: uo_out, uio (the uio Pmod pins), uio_oe, ui_in (as the
 //           chip sees it), two spare bytes
 //    12..17 the host register
 //    18..19 events sent

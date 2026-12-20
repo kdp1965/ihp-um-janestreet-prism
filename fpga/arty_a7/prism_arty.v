@@ -30,9 +30,9 @@ module prism_arty
 (
    input  wire       CLK100MHZ,
    input  wire       ck_rst,          // RESET button, active low
-   input  wire [7:0] ja,              // ui_in
-   output wire [7:0] jb,              // uo_out
-   inout  wire [7:0] jc,              // uio
+   input  wire [7:0] ui_pmod,         // ui_in  (Pmod JC: the PRISM test board's P1 header)
+   output wire [7:0] uo_pmod,         // uo_out (Pmod JA: P3)
+   inout  wire [7:0] uio_pmod,        // uio    (Pmod JB: P2, the QSPI memories)
    input  wire       uart_txd_in,     // from the USB-UART
    output wire       uart_rxd_out,    // to the USB-UART
    output wire [3:0] led,
@@ -123,7 +123,7 @@ module prism_arty
    // 3 add half SPI clocks.  Host register byte 2 sets it; 0 means 1.
    wire [2:0]  latency = host_reg[18:16] == 3'd0 ? 3'd1 : host_reg[18:16];
 
-   wire [7:0]  ui_pins = {ja[7] & uart_txd_in, ja[6:0]};
+   wire [7:0]  ui_pins = {ui_pmod[7] & uart_txd_in, ui_pmod[6:0]};
    wire [7:0]  ui_ovr  = (ui_pins & ~host_reg[15:8]) | (host_reg[7:0] & host_reg[15:8]);
    // host_reg[20]: the 10BASE-T loopback of test/test_ethloop_verify.py inside
    // the FPGA: TXD (uo_out[1]) while TX_EN (uo_out[2]), else idle low, on ui_in[3]
@@ -137,7 +137,7 @@ module prism_arty
    (
       .ui_in   ( ui_in      ),
       .uo_out  ( uo_out     ),
-      .uio_in  ( jc         ),
+      .uio_in  ( uio_pmod   ),
       .uio_out ( uio_out    ),
       .uio_oe  ( uio_oe     ),
       .ena     ( 1'b1       ),
@@ -154,18 +154,18 @@ module prism_arty
    wire [7:0]  spi_drive = {4'b1111, spi_sclk, 1'b1, spi_mosi, spi_cs_n};
    wire [7:0]  spi_oe    = 8'b1111_1011;
    wire [7:0]  strap_drive = {2'b11, 1'b1, latency[2], 1'b0, latency[1], latency[0], 1'b1};
-   wire [7:0]  jc_out = spi_own ? (raw_act ? raw_out : spi_drive) : chip_rst_n ? uio_out : strap_drive;
-   wire [7:0]  jc_oe  = spi_own ? (raw_act ? raw_oe  : spi_oe)    : chip_rst_n ? uio_oe  : 8'hff;
+   wire [7:0]  uio_pmod_out = spi_own ? (raw_act ? raw_out : spi_drive) : chip_rst_n ? uio_out : strap_drive;
+   wire [7:0]  uio_pmod_oe  = spi_own ? (raw_act ? raw_oe  : spi_oe)    : chip_rst_n ? uio_oe  : 8'hff;
 
    genvar i;
    generate
       for (i = 0; i < 8; i = i + 1)
       begin : UIO
-         assign jc[i] = jc_oe[i] ? jc_out[i] : 1'bz;
+         assign uio_pmod[i] = uio_pmod_oe[i] ? uio_pmod_out[i] : 1'bz;
       end
    endgenerate
 
-   // the pins as the host reads them, through one register (jc is asynchronous)
+   // the pins as the host reads them, through one register (uio_pmod is asynchronous)
    reg  [47:0] pins;
    // host_reg[23:21]: one of the VGA checker's values in the spare 16 bits
    wire [15:0] vga_q;
@@ -179,7 +179,7 @@ module prism_arty
    );
 
    always @(posedge clk)
-      pins <= {vga_q, ui_in, uio_oe, jc, uo_out};
+      pins <= {vga_q, ui_in, uio_oe, uio_pmod, uo_out};
 
    eth_prism #( .IP ( ETH_IP ), .TICKS_PER_US ( CLK_MHZ ) ) i_eth
    (
@@ -200,11 +200,11 @@ module prism_arty
       .spi_cs_n   ( spi_cs_n     ),
       .spi_sclk   ( spi_sclk     ),
       .spi_mosi   ( spi_mosi     ),
-      .spi_miso   ( jc[2]        ),
+      .spi_miso   ( uio_pmod[2] ),
       .raw_act    ( raw_act      ),
       .raw_out    ( raw_out      ),
       .raw_oe     ( raw_oe       ),
-      .bus_in     ( jc           ),
+      .bus_in     ( uio_pmod     ),
       .rx_act     ( eth_rx_act   ),
       .accepted   ( eth_accepted ),
       .tx_act     ( eth_tx_act   )
@@ -226,7 +226,7 @@ module prism_arty
    assign led0_g = (act_g != 21'd0) && pwm == 3'd0;
    assign led0_b = (act_b != 21'd0) && pwm == 3'd0;
 
-   assign jb           = uo_out;
+   assign uo_pmod      = uo_out;
    // host_reg[19]: the USB-UART listens to TinyQV's debug UART (uo_out[6],
    // clock / 16 baud: 3.75 Mbaud at 60 MHz) in place of the console on uo_out[0]
    // The console is the UART's transmit line itself, not uo_out[0], so it

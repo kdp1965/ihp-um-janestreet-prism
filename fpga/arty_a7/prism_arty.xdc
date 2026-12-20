@@ -19,41 +19,45 @@ set_property -dict { PACKAGE_PIN G6    IOSTANDARD LVCMOS33 } [get_ports { led0_r
 set_property -dict { PACKAGE_PIN F6    IOSTANDARD LVCMOS33 } [get_ports { led0_g }];
 set_property -dict { PACKAGE_PIN E1    IOSTANDARD LVCMOS33 } [get_ports { led0_b }];
 
-## Pmod JA: ui_in (pulled down; ja[7] is the UART rx, idle high)
-set_property -dict { PACKAGE_PIN G13   IOSTANDARD LVCMOS33 } [get_ports { ja[0] }];
-set_property -dict { PACKAGE_PIN B11   IOSTANDARD LVCMOS33 } [get_ports { ja[1] }];
-set_property -dict { PACKAGE_PIN A11   IOSTANDARD LVCMOS33 } [get_ports { ja[2] }];
-set_property -dict { PACKAGE_PIN D12   IOSTANDARD LVCMOS33 } [get_ports { ja[3] }];
-set_property -dict { PACKAGE_PIN D13   IOSTANDARD LVCMOS33 } [get_ports { ja[4] }];
-set_property -dict { PACKAGE_PIN B18   IOSTANDARD LVCMOS33 } [get_ports { ja[5] }];
-set_property -dict { PACKAGE_PIN A18   IOSTANDARD LVCMOS33 } [get_ports { ja[6] }];
-set_property -dict { PACKAGE_PIN K16   IOSTANDARD LVCMOS33 } [get_ports { ja[7] }];
-set_property PULLDOWN true [get_ports { ja[0] ja[1] ja[2] ja[3] ja[4] ja[5] ja[6] }];
-set_property PULLUP   true [get_ports { ja[7] }];
+## The three Pmods carry the Tiny Tapeout pin groups in the order the PRISM test
+## board (pcb/prism_test) plugs in with its three headers P1 ui_in, P2 uio, P3
+## uo_out: JA = uo_out, JB = uio, JC = ui_in.  (Until 2026-12-19 it was JA ui_in,
+## JB uo_out, JC uio, the Tiny Tapeout QSPI Pmod alone on JC.)
 
-## Pmod JB: uo_out
-set_property -dict { PACKAGE_PIN E15   IOSTANDARD LVCMOS33 } [get_ports { jb[0] }];
-set_property -dict { PACKAGE_PIN E16   IOSTANDARD LVCMOS33 } [get_ports { jb[1] }];
-set_property -dict { PACKAGE_PIN D15   IOSTANDARD LVCMOS33 } [get_ports { jb[2] }];
-set_property -dict { PACKAGE_PIN C15   IOSTANDARD LVCMOS33 } [get_ports { jb[3] }];
-set_property -dict { PACKAGE_PIN J17   IOSTANDARD LVCMOS33 } [get_ports { jb[4] }];
-set_property -dict { PACKAGE_PIN J18   IOSTANDARD LVCMOS33 } [get_ports { jb[5] }];
-set_property -dict { PACKAGE_PIN K15   IOSTANDARD LVCMOS33 } [get_ports { jb[6] }];
-set_property -dict { PACKAGE_PIN J15   IOSTANDARD LVCMOS33 } [get_ports { jb[7] }];
+## Pmod JA: uo_out
+set_property -dict { PACKAGE_PIN G13   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[0] }];
+set_property -dict { PACKAGE_PIN B11   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[1] }];
+set_property -dict { PACKAGE_PIN A11   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[2] }];
+set_property -dict { PACKAGE_PIN D12   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[3] }];
+set_property -dict { PACKAGE_PIN D13   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[4] }];
+set_property -dict { PACKAGE_PIN B18   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[5] }];
+set_property -dict { PACKAGE_PIN A18   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[6] }];
+set_property -dict { PACKAGE_PIN K16   IOSTANDARD LVCMOS33 } [get_ports { uo_pmod[7] }];
 
-## Pmod JC: uio (the Tiny Tapeout QSPI Pmod: uio0 flash CS, uio1 SD0, uio2
-## SD1, uio3 SCK, uio4 SD2, uio5 SD3, uio6 RAM A CS, uio7 RAM B CS).  The
-## chip releases every uio pin in reset: the three selects and SD2 / SD3
-## (WP# / HOLD#) idle high.
-set_property -dict { PACKAGE_PIN U12   IOSTANDARD LVCMOS33 } [get_ports { jc[0] }];
-set_property -dict { PACKAGE_PIN V12   IOSTANDARD LVCMOS33 } [get_ports { jc[1] }];
-set_property -dict { PACKAGE_PIN V10   IOSTANDARD LVCMOS33 } [get_ports { jc[2] }];
-set_property -dict { PACKAGE_PIN V11   IOSTANDARD LVCMOS33 } [get_ports { jc[3] }];
-set_property -dict { PACKAGE_PIN U14   IOSTANDARD LVCMOS33 } [get_ports { jc[4] }];
-set_property -dict { PACKAGE_PIN V14   IOSTANDARD LVCMOS33 } [get_ports { jc[5] }];
-set_property -dict { PACKAGE_PIN T13   IOSTANDARD LVCMOS33 } [get_ports { jc[6] }];
-set_property -dict { PACKAGE_PIN U13   IOSTANDARD LVCMOS33 } [get_ports { jc[7] }];
-set_property PULLUP true [get_ports { jc[0] jc[4] jc[5] jc[6] jc[7] }];
+## Pmod JB: uio (the QSPI memories: uio0 flash CS, uio1 SD0, uio2 SD1, uio3 SCK,
+## uio4 SD2, uio5 SD3, uio6 RAM A CS, uio7 RAM B CS).  The chip releases every
+## uio pin in reset: the three selects and SD2 / SD3 (WP# / HOLD#) idle high.
+set_property -dict { PACKAGE_PIN E15   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[0] }];
+set_property -dict { PACKAGE_PIN E16   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[1] }];
+set_property -dict { PACKAGE_PIN D15   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[2] }];
+set_property -dict { PACKAGE_PIN C15   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[3] }];
+set_property -dict { PACKAGE_PIN J17   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[4] }];
+set_property -dict { PACKAGE_PIN J18   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[5] }];
+set_property -dict { PACKAGE_PIN K15   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[6] }];
+set_property -dict { PACKAGE_PIN J15   IOSTANDARD LVCMOS33 } [get_ports { uio_pmod[7] }];
+set_property PULLUP true [get_ports { uio_pmod[0] uio_pmod[4] uio_pmod[5] uio_pmod[6] uio_pmod[7] }];
+
+## Pmod JC: ui_in (pulled down; ui_pmod[7] is the UART rx, idle high)
+set_property -dict { PACKAGE_PIN U12   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[0] }];
+set_property -dict { PACKAGE_PIN V12   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[1] }];
+set_property -dict { PACKAGE_PIN V10   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[2] }];
+set_property -dict { PACKAGE_PIN V11   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[3] }];
+set_property -dict { PACKAGE_PIN U14   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[4] }];
+set_property -dict { PACKAGE_PIN V14   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[5] }];
+set_property -dict { PACKAGE_PIN T13   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[6] }];
+set_property -dict { PACKAGE_PIN U13   IOSTANDARD LVCMOS33 } [get_ports { ui_pmod[7] }];
+set_property PULLDOWN true [get_ports { ui_pmod[0] ui_pmod[1] ui_pmod[2] ui_pmod[3] ui_pmod[4] ui_pmod[5] ui_pmod[6] }];
+set_property PULLUP   true [get_ports { ui_pmod[7] }];
 
 ## USB-UART (FTDI): uart_txd_in is the host's transmit, into the design
 set_property -dict { PACKAGE_PIN D10   IOSTANDARD LVCMOS33 } [get_ports { uart_rxd_out }];
@@ -90,8 +94,8 @@ set_output_delay -clock eth_tx_clk -min  0.0 [get_ports { eth_txd[*] eth_tx_en }
 
 ## Everything off chip is asynchronous to the project clock for now (the
 ## QSPI pins get real delays when the board bring-up starts)
-set_false_path -from [get_ports { ck_rst ja[*] jc[*] uart_txd_in }];
-set_false_path -to   [get_ports { led[*] led0_* jb[*] jc[*] uart_rxd_out eth_rstn }];
+set_false_path -from [get_ports { ck_rst ui_pmod[*] uio_pmod[*] uart_txd_in }];
+set_false_path -to   [get_ports { led[*] led0_* uo_pmod[*] uio_pmod[*] uart_rxd_out eth_rstn }];
 
 ## Configuration
 set_property CFGBVS VCCO [current_design];

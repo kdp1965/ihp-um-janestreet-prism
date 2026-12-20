@@ -1,14 +1,19 @@
 # PRISM + TinyQV on an FPGA
 
 `arty_a7/` puts the chip's RTL (`src/`, unchanged) on a Digilent Arty A7-35T
-(XC7A35T) with Vivado, with the Tiny Tapeout QSPI Pmod on JC.  Status
+(XC7A35T) with Vivado, with the PRISM test board (pcb/prism_test) on JA / JB / JC, or the Tiny
+Tapeout QSPI Pmod alone on JB.  Status
 2026-12-10: TinyQV runs `test/hello.hex` from the Pmod's flash at 60 MHz and
 prints on the USB-UART; PRISM itself has not been exercised on the board.
-`arty_a7/bitstreams/prism_arty_rtl60.bit` (2026-12-18) is the build of the RTL
-with its constants set for 60 MHz (the UART's reset divider, the debug UART,
-the microsecond tick); it has not been loaded on a board yet.
-`prism_arty_rewind60c.bit` is the previous build, with TinyQV's 64 MHz
-constants.
+`arty_a7/bitstreams/prism_arty_testboard.bit` (2026-12-19) is the current
+build: the 60 MHz RTL with the Pmods in the PRISM test board's order (JA
+`uo_out`, JB `uio`, JC `ui_in`).  On the test board it identified the W25Q128
+and both APS6404L, ran hello and dma_verify (24/24) and booted NuttX with the
+VGA checker at 525 lines.  `prism_arty_rtl60.bit` (2026-12-18) is the same RTL
+with the earlier Pmod order (JA `ui_in`, JB `uo_out`, JC `uio`, the Tiny
+Tapeout QSPI Pmod on JC), verified with hello, dma_verify, the NuttX console
+and vgademo.  `prism_arty_rewind60c.bit` is the build before that, with
+TinyQV's 64 MHz constants.
 
 What differs from the chip:
 
@@ -34,8 +39,9 @@ What differs from the chip:
   three quarters routing.  The board passes the programs below at 60 MHz at
   room temperature all the same.
 
-Pins (`prism_arty.v`, `prism_arty.xdc`): JA `ui_in`, JB `uo_out`, JC `uio`
-(the QSPI Pmod), USB-UART = TinyQV's UART (rx ANDed into `ui_in[7]`,
+Pins (`prism_arty.v`, `prism_arty.xdc`): JA `uo_out`, JB `uio` (the QSPI
+memories), JC `ui_in` (the test board's P3, P2, P1; before 2026-12-19: JA
+`ui_in`, JB `uo_out`, JC `uio`), USB-UART = TinyQV's UART (rx ANDed into `ui_in[7]`,
 `uo_out[0]` tx), RESET button, LD4 locked, LD5 chip in reset, LD6 tx, LD7
 rx, LD0 Ethernet activity.
 

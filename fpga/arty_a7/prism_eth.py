@@ -6,7 +6,7 @@
     from prism_eth import PrismEth, load_image
     io = PrismEth()
     st = io.read()                          # st.uo_out, st.uio, st.uio_oe, st.ui_in, st.us, ...
-    io.ui_override(value=0x01, mask=0x01)   # drive ui_in[0] high from the host; mask 0 gives JA back
+    io.ui_override(value=0x01, mask=0x01)   # drive ui_in[0] high from the host; mask 0 gives the ui_in Pmod back
     io.flash_write(0, load_image('firmware.bin'))   # chip held in reset, erase, program, verify, restart
     io.flash_read(0x10000, 64)
 
@@ -114,7 +114,7 @@ class PrismEth:
         return self.request(b'I' + (value & 0xffffffffffff).to_bytes(6, 'little'))
     host = 0            # the host register as last written: ui value, ui mask, latency
     def ui_override(self, value=0, mask=0):
-        """ui_in bits with a 1 in mask come from value instead of Pmod JA"""
+        """ui_in bits with a 1 in mask come from value instead of the ui_in Pmod"""
         self.host = (self.host & ~0xffff) | (value & 0xff) | ((mask & 0xff) << 8)
         return self.inputs(self.host)
     def latency(self, n=1):
