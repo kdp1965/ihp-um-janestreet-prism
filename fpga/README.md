@@ -112,3 +112,4 @@ build at -2.26 ns:
 | ethring_verify | loop | pass=30 fail=0 (the "ETH INJECT" frames come from the bridge's generator) |
 | ethwire | debug | link pulses on, one broadcast frame a second for a real line (2026-12-20: a switch links at 10 Mbit, the frames reach a tcpdump on the LAN) |
 | ethsniff | debug | eth_rx + RX DMA ring on a real line: 41/41 LAN frames crc=OK in 25 s on the PRISM test board's RJ45 |
+| usbdev | debug | usb_ls on the test board's J_USB: a Mac enumerates "PRISM USB LS device" (2026-12-20, through a USB-C adapter's hub); re-plug the cable after a reload, the pull-up hides the reset from the host |

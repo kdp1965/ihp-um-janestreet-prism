@@ -551,3 +551,33 @@ Open:
   (separate from this fault; the chip's own timing is signed off
   separately).
 - The picture at 64 MHz, the chip's clock (10-clock pixel, 98 % width).
+
+39. **Ethernet on a real line (2026-12-20).**  The PRISM test board's RJ45
+    on the LAN switch (TP-Link Archer A7), chip clock 60 MHz: `ethwire`
+    (link pulses from timer 2, one broadcast frame a second) brings the
+    link up at 10 Mbit half duplex and its frames reach a tcpdump on the
+    Mac; `ethsniff` (eth_rx + the RX DMA ring) receives 41 of 41 LAN
+    frames with crc=OK in 25 s.  A ripped pin on the comparator U6 (found
+    under the microscope after a 5x rework) was the only hardware fault.
+    On top of it the NuttX driver `tinyqv_eth.c`: DHCP, ping both ways,
+    telnet, DNS, wget, a 300-ping flood at 0 % loss.
+
+40. **USB low-speed device on a Mac (2026-12-20).**  `usb_ls` unfractured,
+    `test/programs/usbdev` for the control transfers, J_USB on a USB-C
+    multiport adapter's USB 2.0 hub.  First run: the host's three
+    SET_ADDRESS retries showed the firmware never queued the status-stage
+    ZLP; second run: enumerated and configured, but no strings: a status
+    ZLP and the next SETUP arrive within 20 us and were read as one
+    packet (the SETUP lost, a 5 s host timeout), and the next packet of a
+    multi-packet transfer was queued when FIFO B emptied, while the
+    chroma was still sending the previous one (every 4-5 packet string
+    transfer corrupt, the 3-packet configuration mostly not).  Third run,
+    packets split by CRC-16 and the refill gated on OE low: "PRISM USB LS
+    device" / "Tiny Tapeout" / "0001" in the Mac's registry, address 4,
+    configuration 1, low speed; 13 SETUPs, 26 packets, 2 merged pairs
+    split correctly, 0 unknown.  The host resets the device every 1.1 s
+    while enumeration fails (12 ms SE0), which the bridge sampler shows;
+    after a reload the cable has to be re-plugged, the 1.5 k pull-up
+    hides the chip's reset from the hub.  Not exercised: OUT data stages,
+    STALL (the chroma has none), a second device on the same hub (no
+    address match).
