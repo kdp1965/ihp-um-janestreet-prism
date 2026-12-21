@@ -1,0 +1,16 @@
+                                                                                                                           
+    WHAT YOU WRITE             ON YOUR COMPUTER                                               THE CHIP                     
+  +----------------------+      +--------------------+                    +--------------------------------------------------------+
+  |                      |      |                    |                    |  +----------------+    {pw}       +-----------------+  |
+  |    Protocol as a     |      |    yosys-prism     |                    |  |                |               |       {pb}      |  |
+  |    Verilog state     +---->+|      compiler      +--------------------+->|     TinyQV     +-------------->+     ^PRISM^     |<-+->  Pins: the
+  |       machine:       |      |        {pg}        |    state table     |  |  RISC-V host   |   load        | ^state table +^ |  |    protocol's
+  |                      |      |                    |  (32 x 128 bits)   |  |      {py}      |  configure    |   ^datapath^    |  |    wires
+  |      a "chroma"      |      +--------------------+                    |  +----------------+  move data    +-----------------+  |
+  |         {pb}         |                                                |                                                        |
+  +----------------------+                                                +--------------------------------------------------------+   
+                                                                                                                                       
+                                                                                                                                    
+                                                                                                                                    
+{:FILE theme light scale 2 font-size 15}                                                                                            
+{# vim: set nowrap :}

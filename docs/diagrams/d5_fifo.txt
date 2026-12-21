@@ -1,0 +1,19 @@
+                                                                                                                            
+  +------------------+   +------------+            +--------------------------+            +------------+   +------------------+                      
+  |{pb}              |   |            |  RX DMA    |{pt}                      |  TX DMA    |            |   |{pb}              |                      
+  |     ^Shard^      +-->|   FIFO A   +----------->|    ^PSRAM B: ring of^    +----------->|   FIFO B   +-->|     ^Shard^      |                      
+  |   ^(receiver)^   |   |    {py}    |            |    ^2 KB frame slots^    |            |    {py}    |   | ^(transmitter)^  |                      
+  +------------------+   +------------+            +--------------------------+            +------------+   +---------+--------+                      
+           ^                  ^                                 ^                                  ^                  |                               
+           |                  |                                 |                                  |                  v                               
+     /-----+------\           |                                 | reads / writes slots,            |           /-------------\                       
+     |  Line in   |           |                                 | one interrupt per frame          |           |  Line out   |                       
+     \------------/           |                                 |                                  |           \-------------/                      
+                              | or byte by byte      +----------+-----------+                      |                                                 
+                              | through registers    |                      |   or byte by byte    |               
+                              +----------------------+        TinyQV        +----------------------+               
+                                                     |         {pb}         |
+                                                     +----------------------+
+
+{:FILE theme light scale 2 font-size 13}
+{# vim: set nowrap :}

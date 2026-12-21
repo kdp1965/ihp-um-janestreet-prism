@@ -1,0 +1,9 @@
+
+ +--------------------------+     +--------------------------+     +--------------------------+     +-------------------------+
+ |    1. RTL simulation     |     | 2. Gate-level simulation |     |    3. Firmware tests     |     |      4. FPGA board      |
+ |  chroma against a model  +---->|  the same tests on the   +---->|   TinyQV programs with   +---->|  Arty A7, real Pmods,   |
+ |      of the far end      |     |     hardened netlist     |     |  flash and PSRAM models  |     |          NuttX          |
+ +--------------------------+     +--------------------------+     +--------------------------+     +-------------------------+
+             {pb}                             {pb}                             {pg}                            {pg}            
+
+{:FILE theme light scale 2 font-size 13}

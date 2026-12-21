@@ -1,155 +1,384 @@
-# PRISM + TinyQV on IHP CMOS5L (Jane Street protocol-emulator ASIC entry)
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg)
 
-This repository is the IHP SG13CMOS5L port of
-[ttsky26a-qv-prism](../ttsky26a/ttsky26a-qv-prism): a PRISM programmable
-state-machine engine driven by a TinyQV RISC-V SoC, with the PRISM
-configuration held in `CFGMEM_IHP16` latch-array macros built by
-[DFFRAM.librelane](../DFFRAM.librelane) (`make cfgmem16_cmos5l` /
-`make left_cmos5l`; views in `macros/`). It starts from
-`TinyTapeout/ttihp-verilog-template@cmos5l` (workflows, devcontainer, config
-defaults) as the competition rules require.
+# PRISM: a protocol engine you program with a state machine
 
-Platform-specific RTL is guarded: `SIM` selects behavioural models,
-`SCL_sky130_fd_sc_hd` the original sky130 cells, and the fall-through
-branches use `sg13cmos5l_*` cells (same pin names). LibreLane defines the
-`SCL_<library>` macro at synthesis.
+**PRISM is a small piece of hardware that becomes whatever serial protocol
+you load into it.**  You write the protocol as an ordinary Verilog state
+machine, a compiler turns it into a table, and the chip runs that table at
+one state transition per clock.  A RISC-V core on the same chip loads the
+table and handles the data.  The same silicon has been a UART, an SPI
+master, an I2C slave, a CAN node, a 10BASE-T Ethernet port, a USB low-speed
+device, a SpaceWire link and a VGA display, among others, without changing
+a gate.
 
-## Hardening locally
+This repository is the chip: PRISM and its host processor TinyQV on one
+8x4 Tiny Tapeout tile in IHP SG13CMOS5L, entered in the Jane Street
+protocol-emulator ASIC competition as `tt_um_pettit_js_prism`.
 
-The single-layer Tiny Tapeout PDN cannot reach the macros' Metal4 power pins
-on its own (pdngen carves its stripes around macros), so the flow gets one
-extra step, `Project.ExtendPowerStripes` (`odb_stripes.py`), that draws the
-tile stripes across each macro's pin columns.  The step is a LibreLane
-plugin (`librelane_plugin_prism_pdn.py`): LibreLane imports any
-`librelane_plugin_*` module it finds on the Python path, and running
-`python -m librelane` from the repository root, which is what
-`tt_tool.py --harden` and therefore the Tiny Tapeout GDS action do, puts the
-root on that path.  `meta.substituting_steps` in `src/config.json` then
-inserts the step after `OpenROAD.GeneratePDN`.  Nothing has to be installed
-and the CI build gets the same connected macro power as the local one.
+![From a Verilog state machine to a protocol running on the chip](docs/diagrams/d1_flow.png)
 
-The tile's stripes run on a 44.96 um pitch with 5.62 um between VPWR and
-VGND: the IHP SRAM's power-column grid (4 x 11.24 um), which the CFGMEM
-macros were regenerated to match, so one set of full-height stripes powers
-the macros and the SRAM.  With `FP_PDN_VOFFSET` 6.15 the first VPWR stripe
-is at 9.03 um; CFGMEM macros go at x = -2.41 + 44.96k um, the SRAM at
-3.36 + 11.24i um, all on row boundaries (n x 3.78 um).
+PRISM stands for **Programmable Reconfigurable Indexed State Machine**.  A
+loaded protocol is called a **chroma**, and each of PRISM's two halves is a
+**shard**.
 
-    git clone -b cmos-8x4 https://github.com/kdp1965/tt-support-tools tt   # once
-    make venv          # once: Python environment for tt_tool.py (.venv-tt)
-    make harden-tt     # exactly what CI runs: tt_tool.py --harden --ihp --no-docker
-    make harden        # alternative: flow.py (same step, inserted in Python)
+## Contents
 
-The tile is 8x4 (1724.16 x 710.64 um, the size allowed by the Jane Street
-competition).  The upstream `cmos` branch of the TT tools has no 8x4 template;
-the `cmos-8x4` branch of the fork adds ours from `tt_8x4/` (see its README),
-and the GitHub workflows point the actions at that branch.  `make config`
-also installs the template into an upstream checkout.  The CFGMEM macros form
-two full-height columns of four: bank A (lo macros, `CFGMEM_IHP_LEFT16`,
-pins facing east) at x = 537.11 um and bank B (hi macros, `CFGMEM_IHP16`,
-pins facing west) at 1346.39 um, with the PRISM logic in the 478 um
-channel between them.  The two 512x32 SRAM FIFO macros (one per shard,
-2 KB each) are stacked flush left at the bottom with their pin faces
-toward each other: (3.36, 3.78 um) `FS` and (3.36, 340.20 um) `N`, the
-145 um gap between them holding both FIFO wrappers and the trace ports;
-TinyQV lives above
-the stack under the tile pins.  All the 1P x32 macros share one width
-and the same power-column positions, so the stripes on the columns of
-the lower one serve the upper one too.  A CFGMEM column is a routing wall (Metal2 blocked, Metal3 chopped),
-so nothing but the SRAM and its wrapper may sit on the far side of one;
-docs/prism_interface.md section 4d.1 records the experiments behind this
-and the band-layout alternative kept in `src/config_band_v6.json`.
+- [Why it exists](#why-it-exists)
+- [What is on the chip](#what-is-on-the-chip)
+- [How PRISM runs a state machine](#how-prism-runs-a-state-machine)
+- [Architecture](#architecture)
+- [Using PRISM](#using-prism): write, compile, load, run
+- [The chroma library](#the-chroma-library)
+- [Verification](#verification)
+- [Pins and memory map](#pins-and-memory-map)
+- [Repository layout](#repository-layout)
+- [Further documentation](#further-documentation)
 
-Results land in `runs/wokwi/final/`.  To look at any step's database in the
-OpenROAD GUI, or the GDS in KLayout (both come from the nix shell):
+## Why it exists
 
-    make gui FILE=runs/wokwi/22-project-extendpowerstripes/tt_um_pettit_js_prism.odb
-    make gui RUN_DIR=runs/wokwi_phase6      # final database of another run
-    make klayout                            # final GDS of runs/wokwi
+A microcontroller talks to the world through fixed peripherals: so many
+UARTs, so many SPI ports.  When a design needs a protocol the part does
+not have, the choices are bit-banging in software, which is slow and has
+poor timing, or an FPGA, which is a different class of part.
 
----
+PRISM sits between the two.  It is not general logic: it is one state
+machine with a fixed, protocol-shaped datapath around it (counters, a
+shifter, FIFOs, a CRC unit).  That is far cheaper than an FPGA fabric, and
+it is enough for most serial protocols, because most of them are a state
+machine that shifts bits, counts them and checks them.
 
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
+The hardware does the per-bit and per-byte timing.  Software does
+everything above that: it loads the protocol, fills and drains the FIFOs,
+and answers an interrupt per byte or per frame.
 
-# TinyQV - A Risc-V SoC for Tiny Tapeout
+## What is on the chip
 
-![Risc-V competition logo](docs/riscv_compo.jpg)
+![What is on the chip](docs/diagrams/d2_chip.png)
 
-TinyQV is accepting peripherals for tape out on the Tiny Tapeout [ttsky25a shuttle](https://app.tinytapeout.com/shuttles/ttsky25a) as part of the [Tiny Tapeout Risc-V peripheral challenge](https://tinytapeout.com/competitions/risc-v-peripheral/).
+| Block | What it is |
+| --- | --- |
+| **PRISM core** | 32 states. Each state is one 128-bit word that says which inputs to look at, what to decide, where to go, and what to drive. |
+| **Two shards** | The 32 states can run as one machine, or split ("fractured") into two independent 16-state machines, for example a transmitter and a receiver. |
+| **A datapath per shard** | Counters, an 8-bit shifter, a 16-byte FIFO, a 2 KB SRAM FIFO, a CRC unit, a bit-stuffing unit, a Manchester decoder, an edge sampler and a second timer. |
+| **CFGMEM** | Eight latch-array memories that hold the state table. The CPU loads them. |
+| **DMA** | Two engines beside the CPU that move whole frames between the FIFOs and the PSRAM with no software per byte. |
+| **Debugger and tracer** | Halt, single step and breakpoints per shard; a tracer that records every clock's state and decision into the SRAMs. |
+| **TinyQV** | [Michael Bell's](https://github.com/MichaelBell/tinyQV) RV32EC core, running from QSPI flash with data in QSPI PSRAM. It is PRISM's host. |
 
-To contribute, start from either:
-- The [byte peripheral template](https://github.com/TinyTapeout/tinyqv-byte-peripheral-template) for simpler peripherals, or
-- The [full peripheral template](https://github.com/TinyTapeout/tinyqv-full-peripheral-template).
+## How PRISM runs a state machine
 
-Further reading:
-- [Documentation for project](docs/info.md)
-- [More details about tinyQV](https://github.com/MichaelBell/tinyQV/tree/ttsky25a)
-- [tinyQV-sdk for building tinyQV programs](https://github.com/MichaelBell/tinyQV-sdk)
-- [Example tinyQV programs](https://github.com/MichaelBell/tinyQV-projects)
-- [tinyQV Micropython](https://github.com/MichaelBell/micropython/tree/tinyqv-sky25a)
+Each state's 128-bit word (a State Execution Word, or **STEW**) describes
+an `if / else if / else`:
 
-## TinyQV SoC Diagram
+![A state execution word: the conditions, the next states, the outputs](docs/diagrams/d3_stew.png)
 
-![TinyQV Soc Arhitecture Diagram](docs/architecture.png)
+- Six selectors each pick one of the shard's 32 inputs.
+- Two 3-input lookup tables turn them into two decisions: the `if` and the
+  `else if`.
+- Each outcome has its own next state and its own set of 21 outputs.  Most
+  of the outputs are not pins: they are commands to the datapath, such as
+  "shift one bit", "step the counter", "push the byte into the FIFO" or
+  "raise the host interrupt".  Four of them are plain pin outputs.
+- Two more small lookup tables drive **conditional outputs** that follow
+  the inputs within a state, which is how a data bit reaches a pin without
+  costing a state.
 
-## Peripheral data transaction timing
+All of this happens in one clock, every clock.  At 60 MHz that is one
+decision every 16.7 ns, which is why a 10 Mb/s Manchester line or a
+640 x 480 video signal is within reach.
 
-### Read transactions
+## Architecture
 
-![Read transaction diagram](docs/wavedrom/read_txn.png)
+### Two shards
 
-`data_read_n` signals when there is a read and indicates the transaction width, encoded as in RV32 load instructions: 0, 1 or 2 for 8, 16 or 32-bit.  3 means no transaction.
+The state table is two banks of 16 states.  **Unfractured**, shard 0 runs
+all 32 states and owns both FIFOs.  **Fractured**, each bank is its own
+machine with its own state index, inputs, outputs, datapath, pins and host
+interrupt.
 
-The read may complete synchronously on the same clock, or be delayed by any number of clocks while the peripheral prepares the data.  `data_ready` signals when the transaction is complete.  `data_out` is sampled on the next clock, its value does not have to be held constant for any additional clocks.  Data for 8 or 16-bit reads should always be aligned to the LSB of `data_out`, even for unaligned reads.
+Fractured shards talk to each other in two ways: a **semaphore** (one
+shard sets a flag, the other reads and clears it), and two **level
+signals** each shard can hold up for its neighbour.  The CAN node, the
+Ethernet port, the SpaceWire link and the VGA display all use the pair:
+one shard transmits or times, the other receives or counts.
 
-The top diagram shows a synchronous transaction, the bottom diagram shows a delayed transaction.
+### The datapath of one shard
 
-Reads from the peripheral (loads to TinyQV) happen at most once every 24 clocks.  As long as data_ready is signalled within 7 clocks there is no impact on maximum instruction throughput.
+![The datapath of one shard](docs/diagrams/d4_datapath.png)
 
-### Write transactions
+| Unit | What a chroma uses it for |
+| --- | --- |
+| **count1** | The bit clock: a timer that ticks once per bit or half bit. Alternatively a 24 or 32-bit shift register. |
+| **count2** | Counting bits or bytes against a compare value; counting ones for bit stuffing. |
+| **count3** | Counting against a limit the protocol itself supplies, such as a length byte just received. |
+| **comm** | The byte being sent or received. It shifts 1 to 4 bits at a time, so one byte can drive several pins at once (quad SPI, six VGA colour pins). |
+| **Constants** | Fixed bytes a protocol needs: a preamble, a sync byte, an address to match. |
+| **CRC unit** | CRC-8, 16 or 32 with a programmable polynomial, or a 32-bit up/down counter with a compare. |
+| **Bit-stuff unit** | Inserts or removes stuff bits in hardware (CAN). |
+| **Manchester recoverer** | Recovers bits from a Manchester line (10BASE-T receive). |
+| **Edge sampler** | Acts on an edge of an input pin with no state transition: shift a bit, count, or re-phase the bit clock. This is what lets a receiver follow someone else's clock. |
+| **Timer 2** | A second, independent timer: a time-out, a link pulse interval, a porch. |
 
-![Write transaction diagram](docs/wavedrom/write_txn.png)
+### FIFOs, SRAM and DMA
 
-Writes to the peripheral (stores from TinyQV) happen at most once every 8 clock cycles - the top diagram shows two writes as close together as possible.  The `address` is guaranteed to be stable for 8 clocks starting at the transaction.  Peripherals must accept writes, they can't delay the next transaction.
+![FIFOs, SRAM and DMA](docs/diagrams/d5_fifo.png)
 
-`data_write_n` signals when there is a write and indicates the transaction width, encoded as in RV32 store instructions: 0, 1 or 2 for 8, 16 or 32-bit.  3 means no transaction.
+- Each shard has a **16-byte FIFO** for short messages.
+- Each shard can instead use a **2 KB FIFO** on its own SRAM macro, which
+  holds a full Ethernet frame.
+- The **RX DMA** drains a receive FIFO into a ring of 2 KB slots in the
+  PSRAM and interrupts the CPU once per frame.
+- The **TX DMA** fills FIFO B from a slot, one frame at a time or
+  continuously from a ring of frames.
+- The SRAM FIFO can **replay** bytes: the VGA chroma shows each line of
+  pixels four times from one fetch.
 
-Data for 8 or 16-bit writes is aligned to the LSB of `data_in`, even for unaligned writes.
+Software can always move bytes itself through the FIFO registers.  The DMA
+exists for protocols too fast for that: a 10 Mb/s Ethernet frame arrives at
+1.25 MB/s, and TinyQV executes an instruction in about 16 clocks.
 
-The `data_in` is modified between transactions, but due to the quad serial nature of TinyQV it is only modified 4 bits at a time, starting at the least significant bits.  Advanced users could rely on the upper bits being stable for additional clocks.
+## Using PRISM
 
-## What is Tiny Tapeout?
+### 1. Write the protocol as a state machine
 
-Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
+A chroma is a Verilog module with fixed ports.  Inputs arrive on
+`in_data[31:0]`, commands leave on `out_data[20:0]`.  This is most of the
+UART receiver (`chromas/chroma_uart_rx.v`, 5 states), lightly trimmed:
 
-To learn more and get started, visit https://tinytapeout.com.
+```verilog
+assign rxd         = in_data[0];     // the pin
+assign count1_term = in_data[10];    // the bit clock's tick, mid-bit
+assign shift_term  = in_data[14];    // 8 bits shifted
+assign pending     = in_data[17];    // a falling edge was seen
 
-## Set up your Verilog project
+case (curr_state)
+STATE_IDLE:                          // a falling edge: the start bit
+   if (pending)
+      next_state = STATE_START;
 
-1. Add your Verilog files to the `src` folder.
-2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
-3. Edit [docs/info.md](docs/info.md) and add a description of your project.
-4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
+STATE_START:                         // mid start bit: still low?
+   if (count1_term && !rxd) begin
+      comm_load  = 1'b1;             // clear the byte
+      latch      = 1'b1;             // the edge is consumed
+      next_state = STATE_DATA;
+   end else if (count1_term && rxd) begin
+      latch      = 1'b1;             // a glitch
+      next_state = STATE_IDLE;
+   end
 
-The GitHub action will automatically build the ASIC files using [OpenLane](https://www.zerotoasiccourse.com/terminology/openlane/).
+STATE_DATA:                          // mid data bit: take it
+   if (count1_term) begin
+      shift_en   = 1'b1;             // shift RXD into comm
+      crc_update = 1'b1;             // and into the CRC
+      next_state = STATE_DCHK;
+   end
 
-## Enable GitHub actions to build the results page
+STATE_DCHK:                          // eight bits yet?
+   if (shift_term)
+      next_state = STATE_STOP;
+   else if (!shift_term)
+      next_state = STATE_DATA;
 
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
+STATE_STOP:                          // mid stop bit: a byte, or a framing error
+   if (count1_term && rxd) begin
+      fifo_push  = 1'b1;             // the byte goes to the FIFO
+      host_irq   = 1'b1;
+      next_state = STATE_IDLE;
+   end else if (count1_term && !rxd)
+      next_state = STATE_IDLE;
+endcase
+```
 
-## Resources
+The module also declares, as constants, how the datapath is to be set up
+for it (shift direction, counter mode, CRC width, FIFO direction) and
+which pins it drives.
 
-- [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
-- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
+### 2. Compile it
 
-## What next?
+The compiler is a Yosys backend,
+[yosys-prism](https://github.com/kdp1965/yosys-prism).
 
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
+```
+cd chromas
+make yosys      # once: fetch and build the compiler
+make            # compile every chroma
+```
+
+For each chroma it checks that every state fits the hardware (six inputs,
+two decisions) and writes the state table as a C array, a Python list and
+a readable listing in `chromas/output/`, with the configuration and pin
+words the chroma declared.
+
+### 3. Load it and run it
+
+From TinyQV, with `prism.h` from the
+[tinyQV-sdk](https://github.com/kdp1965/tinyQV-sdk).  This is the UART
+transmitter being started, from `test/programs/sdk_check/main.c`:
+
+```c
+prism_claim_pins(0x02);                          /* uo_out[1] is PRISM's */
+prism_load_chroma_ex(chroma_uart_tx,             /* the state table      */
+                     chroma_uart_tx_ctrlReg,     /* datapath setup       */
+                     chroma_uart_tx_pinmuxReg);  /* pin routing          */
+
+prism_set_count1_preload(BIT_PERIOD - 2);        /* baud rate            */
+prism_crc_set_poly(0x07);                        /* CRC-8                */
+
+prism_fifo_push(0x55);                           /* bytes go out         */
+prism_fifo_push(0xA3);
+```
+
+What the load does:
+
+1. Writes the 32 state words into the CFGMEM through its loader.
+2. Writes the chroma's control word and pin routing.
+3. Sets the enable bit.  The machine starts in state 0.
+
+After that the program talks to the running chroma through the shard's
+register window: the FIFO for data, a few host bits for handshakes
+("start", "send the CRC now"), and the interrupt for completion.  Each
+chroma's header comment lists what it expects;
+[docs/chromas.md](docs/chromas.md) summarises them.
+
+### 4. Debug it
+
+- **Debugger**: halt a shard, single-step it, set two breakpoints per
+  shard, read the current state and outputs.
+- **Tracer**: record every clock's state, the inputs it looked at and the
+  outcome, 1024 entries per SRAM, triggered by a state, a jump or a pin
+  edge.  The SDK rebuilds the outputs from the trace.
+
+## The chroma library
+
+Thirty-one chromas are in `chromas/`.  Each has a simulation test against
+a model of the device at the other end of the wire.  Details of every one,
+with pins, datapath use and how it was verified, are in
+**[docs/chromas.md](docs/chromas.md)**.
+
+| Protocol | Chromas | How it uses the machine |
+| --- | --- | --- |
+| UART, 8N1 with CRC-8 | `uart_tx`, `uart_rx` | one shard each |
+| SPI slave with CRC-8 | `spislave` | one shard |
+| SPI master, single or quad lane | `spi_master` | unfractured, both FIFOs |
+| I2C master and slave | `i2c_master`, `i2c_slave` | unfractured, both FIFOs |
+| 1-Wire master | `onewire` | unfractured, both FIFOs |
+| WS2812 LED driver | `ws2812` | one shard |
+| Quadrature encoder | `encoder` | one shard |
+| 24-bit GPIO expander (74165 / 74595) | `gpio24` | one shard |
+| Logic analyser and waveform generator | `pio` | unfractured, both FIFOs |
+| USB low-speed device | `usb_ls` | unfractured, both FIFOs |
+| 10BASE-T Ethernet | `eth_tx`, `eth_rx` | one shard each; both at once when fractured |
+| CAN 2.0A node | `can_tx`, `can_rx` | one shard each; a full node when fractured |
+| HDLC / SDLC | `hdlc_tx`, `hdlc_rx` | one shard each |
+| JTAG master | `jtag_master` | unfractured, both FIFOs |
+| ARM SWD host | `swd_host` | unfractured, both FIFOs |
+| PS/2 host | `ps2_host` | one shard |
+| SpaceWire link | `spw_tx`, `spw_rx` | one shard each; a full link when fractured |
+| VGA frame buffer, 160 x 120 RGB222 | `vga_px`, `vga_ln` | one shard each, always as a pair |
+| Hardware unit tests | `fifo_loop`, `edge`, `const_tab`, `counter`, `count3`, `spw_fct_stub` | - |
+
+## Verification
+
+Each chroma is checked at up to four levels.  The first two cover every
+chroma; the others cover what has been taken further so far.
+
+![The four levels of chroma verification](docs/diagrams/d6_verify.png)
+
+| Level | What runs | Where |
+| --- | --- | --- |
+| **1. RTL simulation** | 44 cocotb tests. Each loads a chroma through the CFGMEM loader exactly as software does, then drives the pins with a model of the other device (an I2C slave, a CAN node, a USB host, a JTAG TAP, a SpaceWire peer and so on) and checks the bytes and the timing. | `test/user_peripherals/prism/` |
+| **2. Gate-level simulation** | The same tests, unchanged, on the netlist of the layout. Three that probe internal signals are skipped there. | same, with `GATES=yes` |
+| **3. Firmware tests** | TinyQV programs running from simulated QSPI flash and PSRAM: the CFGMEM loader, the SDK calls, both DMA engines, Ethernet from and to memory, VGA from the frame buffer. | `test/programs/` |
+| **4. FPGA board** | The design on a Digilent Arty A7 with the real QSPI Pmod, running NuttX. | `fpga/arty_a7/`, [docs/chroma_verification_log.md](docs/chroma_verification_log.md) |
+
+Current state of the layout in `local_build/` (run `gamepad_b`):
+
+| Check | Result |
+| --- | --- |
+| RTL suite | 57 of 57 pass (8 CPU, 1 program, 2 UART, 44 PRISM, 1 CFGMEM, 1 gamepad) |
+| Gate-level suite | 53 pass, 3 skipped by design, 0 fail |
+| DRC, LVS, antenna | 0 errors each |
+| Power grid | all VPWR and VGND shapes connected |
+| Timing, 14.5 ns clock with 5 % derate | meets at the typical and fast corners; the slow corner (1.08 V, 125 C) misses setup by 6.2 ns |
+
+The firmware tests were last run at gate level on the previous layout, not
+on this one.
+
+FPGA verification so far covers the VGA pair, which runs on the board
+under NuttX with a real monitor and was also checked from outside with a
+second board.  **The other chromas have not yet been run on the FPGA; that
+column in [docs/chromas.md](docs/chromas.md) is to be filled in.**
+
+To run the tests:
+
+```
+make -C test                  # the whole RTL suite
+make -C test prism.test       # the PRISM tests only
+make -C test vga_verify       # one firmware test
+```
+
+## Pins and memory map
+
+| Pin | Use |
+| --- | --- |
+| `ui_in[6:0]` | PRISM inputs 0 to 6. Each shard chooses raw, one-flop or two-flop synchronised. |
+| `ui_in[6:4]` | Also the Gamepad Pmod: data, clock, latch. |
+| `ui_in[7]` | TinyQV UART RX. |
+| `uo_out[7:1]` | PRISM outputs. The running chroma routes each pin, or leaves it to GPIO. |
+| `uo_out[0]` | TinyQV UART TX, or a PRISM pin. |
+| `uio[7:0]` | QSPI flash and PSRAM (the [QSPI Pmod](https://github.com/mole99/qspi-pmod)). |
+
+| Address | What |
+| --- | --- |
+| `0x0000000` | Flash (code) |
+| `0x1000000`, `0x1800000` | PSRAM A and B (data, DMA slots, frame buffer) |
+| `0x8000020` | DMA registers |
+| `0x8000040`, `0x8000080` | GPIO, UART |
+| `0x8000100` | CFGMEM loader (the state table) |
+| `0x8000140` | Gamepad Pmod receiver |
+| `0x8000200` | PRISM: common block, shard 0 at +0x100, shard 1 at +0x180 |
+
+PRISM's two shard interrupts are TinyQV user interrupts 8 and 9; the RX
+and TX DMA use 10 and 11.
+
+Beyond the QSPI Pmod, external hardware depends on the protocol.  PRISM
+drives and reads plain logic levels, so open-drain buses (I2C, 1-Wire,
+PS/2) need an external buffer, USB needs its resistors and a tri-state
+buffer, and 10BASE-T needs magnetics, a driver and a comparator.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | The RTL: `project.v` (top), `peripherals.v`, `tinyQV/` (the CPU), `user_peripherals/prism/` (PRISM, its datapath, FIFOs and DMA), `user_peripherals/cfgmem/`, `user_peripherals/gamepad/` |
+| `chromas/` | The chroma sources, the compiler configuration, and the compiled tables in `output/` |
+| `test/` | The cocotb bench, the PRISM tests and device models, the firmware programs |
+| `fpga/arty_a7/` | The Arty A7 build, its Ethernet bridge and board scripts |
+| `tools/` | Placement, routing and board-side helper scripts |
+| `macros/` | The CFGMEM latch-array macros |
+| `local_build/` | The hardened layout the GitHub workflow publishes |
+| `docs/` | The documentation below |
+
+## Further documentation
+
+| Document | For |
+| --- | --- |
+| [docs/info.md](docs/info.md) | The datasheet: every register, input, output and configuration bit. |
+| [docs/chromas.md](docs/chromas.md) | Each chroma: what it does, its pins, how it was verified. |
+| [docs/chroma_verification_log.md](docs/chroma_verification_log.md) | The FPGA and board verification record, entry by entry. |
+| [docs/prism_interface.md](docs/prism_interface.md) | The design record: why each feature is the way it is. |
+| [docs/hardening.md](docs/hardening.md) | Building the layout: the flow, the floorplan, the power grid. |
+| [docs/chip_art.md](docs/chip_art.md) | The hardening runs behind the promoted layout, and the chip art. |
+| [docs/tinyqv_peripheral_bus.md](docs/tinyqv_peripheral_bus.md) | The bus between TinyQV and its peripherals. |
+| [docs/debug.md](docs/debug.md) | TinyQV's debug pins. |
+
+## Credits
+
+- **TinyQV**, the RISC-V core and its SoC template, is by Michael Bell
+  ([MichaelBell/tinyQV](https://github.com/MichaelBell/tinyQV)).
+- The tile starts from the [Tiny Tapeout](https://tinytapeout.com) IHP
+  Verilog template, as the competition rules require.
+- PRISM, the chromas, the compiler backend and the layout are by Ken
+  Pettit.
+
+Licensed under Apache-2.0; see [LICENSE](LICENSE).
