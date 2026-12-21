@@ -145,7 +145,9 @@ static uint8_t  tx_buf[64];
 static uint32_t tx_len, tx_pos, tx_wlen;
 static bool     tx_active, tx_toggle, tx_zlp;
 static uint8_t  configured;
-static uint32_t n_setup, n_zlp, n_other, n_pkts, n_merged;
+static uint32_t n_setup, n_zlp, n_other, n_pkts, n_merged, n_get, n_set, rx_expect, rx_total;
+static uint8_t  rx_buf[64];
+static uint32_t rx_len;
 
 static void fifo_b_flush(void)
 {
@@ -223,6 +225,34 @@ static void handle_setup(const uint8_t *s)
     n_setup++;
     fifo_b_flush();                             /* nothing stale answers this transfer */
     tx_active = false;
+
+    if ((bm_type & 0x60) == 0x40) {             /* vendor: the console transport over EP0 */
+        if (bm_type & 0x80) {                   /* 1 = GET: pending output, here a counter line */
+            n_get++;
+            const char *m = "PRISM ";
+            while (*m) tx_buf[n++] = (uint8_t)*m++;
+            uint32_t v = n_get, d[10], k = 0;
+            do { uint32_t q = 0, r = v; while (r >= 10) { r -= 10; q++; } d[k++] = r; v = q; } while (v);
+            while (k) tx_buf[n++] = (uint8_t)('0' + d[--k]);
+            tx_buf[n++] = '\n';
+            tx_start(n, w_length);
+            what = "get";
+        } else {                                /* 2 = SET: w_length bytes follow in OUT packets */
+            n_set++;
+            rx_expect = w_length;
+            rx_len = 0;
+            tx_start(0, 0);                     /* the status ZLP, taken after the data */
+            what = "set";
+        }
+        if (n_get + n_set <= 3 || (n_get + n_set) % 500 == 0) {
+            dputs("SETUP ");
+            dput_bytes(s, 8);
+            dputs(" -> ");
+            dputs(what);
+            dnl();
+        }
+        return;
+    }
 
     if (bm_type & 0x80) {                       /* device to host: a data stage from us */
         if (request == 6) {                     /* GET_DESCRIPTOR */
@@ -336,14 +366,33 @@ int main(void)
             uint32_t pos = 0;
             while (pos < n) {
                 uint32_t left = n - pos;
-                if (left >= 10) {
+                if (left >= 10) {                       /* a SETUP first, whatever stage we think we are in: 8 bytes + a valid CRC-16 */
                     uint16_t crc = usb_crc16(pkt + pos, 8);
                     if (pkt[pos + 8] == (crc & 0xff) && pkt[pos + 9] == (crc >> 8)) {
                         if (pos) n_merged++;
-                        handle_setup(pkt + pos);        /* 8 bytes + CRC-16 */
+                        rx_expect = 0;
+                        handle_setup(pkt + pos);
                         pos += 10;
                         continue;
                     }
+                }
+                if (rx_expect) {                        /* an OUT data stage: up to 8 bytes + CRC per packet */
+                    uint32_t d = rx_expect < 8 ? rx_expect : 8;
+                    if (left < d + 2) {                 /* short: a retransmitted or stray packet, dropped */
+                        n_other++;
+                        break;
+                    }
+                    for (uint32_t i = 0; i < d; i++)
+                        if (rx_len < sizeof rx_buf) rx_buf[rx_len++] = pkt[pos + i];
+                    rx_expect -= d;
+                    rx_total  += d;
+                    pos += d + 2;
+                    if (!rx_expect && n_set <= 3) {
+                        dputs("SET data: ");
+                        dput_bytes(rx_buf, rx_len);
+                        dnl();
+                    }
+                    continue;
                 }
                 if (left >= 2 && pkt[pos] == 0 && pkt[pos + 1] == 0) {
                     n_zlp++;                            /* the status stage of a control read */
@@ -370,6 +419,9 @@ int main(void)
             dputs(" other=");      dput_dec(n_other);
             dputs(" sent=");       dput_dec(n_pkts);
             dputs(" merged=");     dput_dec(n_merged);
+            dputs(" get=");        dput_dec(n_get);
+            dputs(" set=");        dput_dec(n_set);
+            dputs(" rxbytes=");    dput_dec(rx_total);
             dputs(" cfg=");        dput_dec(configured);
             dnl();
         }

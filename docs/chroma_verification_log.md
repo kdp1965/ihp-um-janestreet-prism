@@ -586,3 +586,25 @@ Open:
     low-speed device on the same hub (no address match; a hub repeats
     only low-speed traffic to a low-speed port, so high-speed neighbours
     cannot trigger it).
+
+41. **nsh over USB (2026-12-20).**  CDC ACM is out of reach on this chroma
+    (low speed has no bulk endpoints; the chroma does not report tokens,
+    so endpoints cannot be told apart), so the console rides on endpoint
+    0: vendor request 1 GETs up to 64 bytes of output, request 2 SETs up
+    to 7 bytes of input in its data stage (an 8-byte data packet is byte
+    for byte a SETUP).  First the transport on the usbdev program with a
+    pyusb probe: 200 GETs in 0.20 s, 200 SETs in 0.10 s, 0 failures once
+    SETs were kept to 7 bytes (24-byte SETs: 5 of 50 timed out, their
+    8-byte packets taken for SETUPs).  Then NuttX: tinyqv_usbser.c as
+    /dev/ttyUSB0 (polled from a watchdog and the idle loop), the `usb`
+    configuration with nsh's alternate console on it, tools/usbterm.py
+    on the Mac.  uname, free, ps and help all answer; help's 801 bytes in
+    103 ms (7.8 KB/s), the first byte 30 ms after the command.  Two
+    traps: input that arrived before the reader listened was only handed
+    on with the next packet (now every pass), and the serial upper half
+    gives echo, ICRNL and ONLCR only to /dev/console, so the driver sets
+    them itself.  Tested interactively by the user.  Full speed would
+    need an NRZI front end in the RTL (5 clocks per bit at 60 MHz, a
+    sibling of the Manchester recoverer, ideally sharing its edge
+    detector and timer) plus a TX serializer, and the pull-up on D+:
+    noted for a future spin.
