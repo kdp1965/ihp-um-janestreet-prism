@@ -94,6 +94,8 @@ REG_CFG3    = 0x13C       # [2:0] Manchester receive pin, [3] enable, [7:4] cloc
 CFG3_MRX_DDR   = 1 << 9   # recoverer samples the pin on both clock edges
 CFG3_CNT_EN    = 1 << 10  # the CRC register is a 32-bit up / down counter (OUT_CRC_CLEAR / UPDATE / LOAD_CRC), crc_ok = count >= CRC_EXPECTED
 CFG3_FIFO_REPUSH = 1 << 29  # SRAM FIFO replay: a pop while cond_out[0] is high re-pushes the popped byte at the tail (4b.12)
+CFG3_NRZI_RX   = 1 << 30  # the recoverer decodes NRZI (USB full speed) on pin [2:0] with pin + 1 as D-, and shifts its bits itself
+CFG3_NRZI_TX   = 1 << 31  # NRZI transmitter on timer 2's tick: pin_out[2] starts it, COMM_PINS lanes 0-2 = D+ / D- / OE
 CFG3_FIFO32    = 1 << 11  # 32-bit FIFO access through REG_FIFO32
 CFG3_SMP_EN    = 1 << 16  # sampler enable
 def CFG3_SMP_SRC(n): return (n & 0x1f) << 17   # the PRISM input whose edge clocks it

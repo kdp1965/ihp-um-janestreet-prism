@@ -21,7 +21,7 @@ from user_peripherals.prism.prism_tests import (
     SpiSlaveTest, UartTxTest, FifoLoopTest, SramFifoTest, EdgeTest, UsbDeviceTest, EthernetTxTest, EthernetRxTest, EthernetLoopTest, FracturedTest,
     TraceTest, Timer2Test, ConstTableTest, I2cMasterTest, SamplerTest, I2cSlaveTest, PioTest, SpiMasterTest,
     OneWireTest, Fifo32Test, CounterTest, Count3Test, CanRxTest, CanTxTest, CanLoopTest, UartRxTest, UartLoopTest, JtagMasterTest, SpwTxTest, SpwTxFracturedTest, SpwRxTest, SpwLinkTest, SwdHostTest, Ps2HostTest, VgaPinsTest, VgaTest,
-    HdlcRxTest, HdlcTxTest, HdlcLoopTest)
+    HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, usb_fs_phase_class)
 
 
 async def run(dut, test_class):
@@ -205,3 +205,43 @@ async def test_hdlc_tx(dut):
 @cocotb.test()
 async def test_hdlc_loop(dut):
     await run(dut, HdlcLoopTest)
+
+@cocotb.test()
+async def test_usb_fs_device(dut):
+    await run(dut, UsbFsDeviceTest)
+
+@cocotb.test()
+async def test_usb_fs_48(dut):
+    await run(dut, UsbFs48Test)
+
+@cocotb.test()
+async def test_usb_fs_host_reset(dut):
+    await run(dut, UsbFsHostResetTest)
+
+@cocotb.test()
+async def test_usb_fs_host(dut):
+    await run(dut, UsbFsHostTest)
+
+@cocotb.test()
+async def test_usb_fs_host_4(dut):
+    await run(dut, UsbFsHost4Test)
+
+# The edge-phase sweep: one test per point (the bench resets once per test).
+# D+ rises `rise` ns after the rising clock edge and falls 2 ns later or
+# earlier than that (the pad's rise/fall asymmetry); 5 clocks per bit is the
+# 60 MHz chip, 4 the 48 MHz FPGA build.  Run them all with
+#   TESTCASE=$(python3 -c "from user_peripherals.prism.test import SWEEP; print(','.join(SWEEP[5]))")
+def _usb_fs_sweep_point(bit, rise, fall):
+    async def point(dut):
+        await run(dut, usb_fs_phase_class(bit, rise, fall))
+    point.__name__ = point.__qualname__ = f"test_usb_fs_p{bit}_r{rise}_f{fall}"
+    return cocotb.test()(point)
+
+SWEEP = {}
+for _bit in (5, 4):
+    SWEEP[_bit] = []
+    for _rise in range(16):
+        for _fall in ((_rise + 2) % 16, (_rise - 2) % 16):
+            _name = f"test_usb_fs_p{_bit}_r{_rise}_f{_fall}"
+            globals()[_name] = _usb_fs_sweep_point(_bit, _rise, _fall)
+            SWEEP[_bit].append(_name)

@@ -623,6 +623,30 @@ both clock edges and [7:4] counts half clocks per half bit (6 at 60 MHz, 5
 at 50 MHz), doubling the edge resolution; 10BASE-T receive keeps its margin
 down to a 50 MHz tile clock.
 
+**NRZI front end** (CFG3[31:30], USB full speed at 12 Mb/s = 5 clocks per
+bit): with [30] the same recoverer decodes NRZI instead of Manchester on
+the pin and its neighbour (D+ and D-): it arms on D+ falling (the SOP),
+re-times on every edge, samples mid-bit, a bit is 1 when the level did not
+change, the bit after six ones is dropped (bit unstuffing), and it stops
+on SE0, after seven idle bit times, or while the transmitter is on.  Every
+decoded bit is shifted into comm and through the CRC by hardware (the FSM
+sees shift_term once per byte); "packet coming in" is slot code 15.  With
+[31] an NRZI transmitter sends comm's bits on timer 2's tick (PRELOAD2 = 4)
+while pin_out[2] is high, inserting stuff bits and shifting comm itself,
+and ends with SE0, SE0, J when it drops; its D+ / D- / OE drive the pin
+lanes (COMM_PINS codes 0-2) and it holds the receiver off.  pin_out[1]
+high forces SE0 for as long as it is held (a host chroma's bus reset; the
+CPU times the 10 ms).  The FSM only
+decides on bytes: whatever a completed byte needs (a push, a decode, the
+next pop) has five clocks.  The recoverer keeps its sample strobes at
+least a bit less one clock apart (its double-edge path would otherwise
+strobe 3 and 5 clocks apart when the line's edges sit near the falling
+clock edge, which a 4-clock bit cannot absorb).  `usb_fs` is a 32-state
+device on it (address match, two endpoints, CRC-16 check, ACK / NAK, data
+from FIFO B); `usb_fs_host` is the 24-state host end (tokens and DATA
+packets from FIFO B, the answer into FIFO A, the ACK, a 20-bit-time
+timeout, the bus reset through pin_out[1]).
+
 **Edge-clocked sampler** (CFG3[28:16]): names any PRISM input ([21:17]) and
 an edge ([23:22]: rising, falling, either, or either edge of that input xor
 the next one up among inputs 0-7, the bit clock of a Data-Strobe pair such
@@ -777,7 +801,7 @@ written a byte at a time.  Offsets are from 0x8000200.
 | +0x30 | CRC_EXPECTED (counter mode: the compare value) |
 | +0x34 | CFG2: input slot selects, 4 bits each, inputs 16-19 in [15:0] and 28-31 in [31:16] |
 | +0x38 | CONST: K0 [7:0] .. K3 [31:24] |
-| +0x3C | CFG3: Manchester recoverer [9:0], counter mode [10], 32-bit FIFO access [11], sampler preset k [13:12], bit-stuff unit [14] enable / [15] transmit, edge-clocked sampler [28:16], SRAM FIFO replay [29] |
+| +0x3C | CFG3: Manchester recoverer [9:0], counter mode [10], 32-bit FIFO access [11], sampler preset k [13:12], bit-stuff unit [14] enable / [15] transmit, edge-clocked sampler [28:16], SRAM FIFO replay [29], NRZI receive [30] / transmit [31] (USB full speed) |
 | +0x40 | PRELOAD2: timer 2 [23:0] period, [24] restart on entry into state [29:25], [30] one-shot |
 | +0x44 | TRACE_CFG (write-only): [0] enable, [1] both SRAMs, [6] other shard's SRAM, [3:2] trigger (0 now, 1 in state [12:8], 2 that state jumping, 3 an edge on input [20:16], [5:4] 0 rising 1 falling 2 either) |
 | +0x48 | TRACE_CTRL: write [0] arm, [1] stop; read [0] armed, [1] running, [2] done, [3] big, [4] active |
@@ -863,6 +887,8 @@ the far end:
 | encoder | quadrature encoder decode |
 | pio | 4-channel logic analyser and 2-lane waveform generator (multi-bit shift) |
 | usb_ls | USB low-speed device: NRZI, bit unstuffing, CRC-5 / CRC-16, DATA0 / DATA1 |
+| usb_fs | USB full-speed device on the NRZI front end: address match, two endpoints, CRC-16 check, ACK / NAK, 64-byte packets from the SRAM FIFO (nsh over CDC ACM on the test board) |
+| usb_fs_host | USB full-speed host on the same front end: tokens and DATA from FIFO B, the device's answer into FIFO A with the CRC checked and ACKed, timeout, forced-SE0 bus reset; enumerates an FTDI cable and a thumb drive |
 | eth_tx | 10BASE-T transmitter from the SRAM FIFO, CRC-32 FCS, link pulses on timer 2 |
 | eth_rx | 10BASE-T receiver on the Manchester recoverer, FCS checked by crc_ok |
 | uart_rx | 8N1 receiver on the periodic bit clock, re-phased mid-bit by the sampler; CRC-8 over the data |
@@ -882,3 +908,7 @@ netlist.  Host software uses `prism.h` from the
 janestreet: chroma loading, the datapath registers, FIFO and CRC access,
 the sampler, the recoverer, timer 2, the constant table, the debugger and
 the tracer, including the reconstruction of a trace's outputs.
+
+The design record behind PRISM, decision by decision, is in
+[prism_interface.md](prism_interface.md).
+

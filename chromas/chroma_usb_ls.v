@@ -228,6 +228,14 @@ module chroma_usb_ls
 
       case (curr_state)
       // ---------------------------------------------------- receive
+
+      // IDLE: the line is idle (J, D+ low).
+      // Holds the receive phase at 01 (sync / PID): cond_out[0] = 1 is
+      // latched every clock, and count2 (the ones counter) is cleared. The
+      // first K (D+ high) is the start of a packet: count1 is loaded with
+      // half a bit so the first sample lands in the centre of that bit, and
+      // the bit engine starts at RX_WAIT_B. The bit timer (count1_dec) runs
+      // in every state of this chroma.
       ST_IDLE:
          begin
             // phase 01 (sync / PID), counters primed; a K starts a packet
@@ -242,6 +250,10 @@ module chroma_usb_ls
             end
          end
 
+      // RX_WAIT_A: the first half of a received bit.
+      // count1 runs down from the half-bit preload; at zero it is reloaded
+      // and the second half starts (RX_WAIT_B). SE0 (D+ and D- both low) at
+      // any time is the end of the packet: RX_EOP.
       ST_RX_WAIT_A:                          // first half bit
          begin
             if (count1_zero)
@@ -253,6 +265,9 @@ module chroma_usb_ls
                next_state  = ST_RX_EOP;
          end
 
+      // RX_WAIT_B: the second half of a received bit.
+      // At zero the timer is reloaded and the bit is sampled in its centre
+      // (RX_SAMPLE). SE0 at any time: RX_EOP.
       ST_RX_WAIT_B:                          // second half bit, then sample
          begin
             if (count1_zero)
@@ -264,6 +279,12 @@ module chroma_usb_ls
                next_state  = ST_RX_EOP;
          end
 
+      // RX_SAMPLE: the centre of a bit, NRZI decoded.
+      // The decoded bit is cond_out[0], which is also the shifter's input
+      // (SHIFT_IN_COND). D- equal to the level at the previous sample
+      // (in_prev1, captured by the sampling tree) is a 1: shift it in, count
+      // it in count2, feed it to the CRC, then RX_CHECK. A transition is a 0,
+      // which may be a stuffed bit: RX_ZERO decides.
       ST_RX_SAMPLE:                          // NRZI: no transition = 1
          begin
             cond_out[0] = 1'b0;
@@ -280,6 +301,11 @@ module chroma_usb_ls
                next_state  = ST_RX_ZERO;
          end
 
+      // RX_ZERO: a received 0, data or a stuff bit.
+      // Six ones in a row (count2_cmp: count2 >= 6) mean this 0 was stuffed
+      // by the host: it is dropped, count2 is cleared, and the next bit is
+      // awaited (RX_WAIT_A). Otherwise it is data: shift a 0 in (cond_out[0]
+      // = 0), clear count2, update the CRC, then RX_CHECK.
       ST_RX_ZERO:                            // a 0: stuffed after six ones
          begin
             cond_out[0] = 1'b0;
@@ -299,6 +325,9 @@ module chroma_usb_ls
             end
          end
 
+      // RX_CHECK: after a shifted bit, is the byte complete?
+      // shift_term (eight bits shifted) sends the byte to RX_BYTE; otherwise
+      // the next bit is awaited (RX_WAIT_A).
       ST_RX_CHECK:
          begin
             if (shift_term)
@@ -307,6 +336,10 @@ module chroma_usb_ls
                next_state = ST_RX_WAIT_A;
          end
 
+      // RX_BYTE: a byte is in comm, first decision by phase.
+      // Phase 11 (F1 and F0: the data bytes of a DATA packet) pushes the byte
+      // into FIFO A and goes back for the next bit. Any other phase needs a
+      // second decision state (RX_BYTE2): a tree has three inputs.
       ST_RX_BYTE:                            // a byte is in comm
          begin
             if (f0 && f1)                    // data phase: push it
@@ -318,6 +351,10 @@ module chroma_usb_ls
                next_state = ST_RX_BYTE2;
          end
 
+      // RX_BYTE2: the other phases.
+      // Phase 01 (sync / PID) sends the byte to RX_PID to be decoded. Phases
+      // 00 and 10 (the token bytes after the PID, handshakes, anything
+      // ignored) keep nothing: back to RX_WAIT_A.
       ST_RX_BYTE2:
          begin
             if (f0 && !f1)                   // sync / PID phase
@@ -326,6 +363,10 @@ module chroma_usb_ls
                next_state = ST_RX_WAIT_A;
          end
 
+      // RX_PID: the byte is the sync or a PID.
+      // The sync (0x80) has pid bits comm[1:0] = 00: the phase stays 01 and
+      // the PID is the next byte (RX_WAIT_A). Anything else is a PID: RX_PID2
+      // classifies it.
       ST_RX_PID:                             // sync byte (0x80) or a PID
          begin
             if (!comm0 && !comm1)
@@ -334,6 +375,9 @@ module chroma_usb_ls
                next_state = ST_RX_PID2;
          end
 
+      // RX_PID2: which kind of PID?
+      // comm[1] = 0 is a token (OUT, IN, SOF, SETUP): RX_TOKEN. comm[1] = 1
+      // is a data or handshake PID: RX_NONTOK.
       ST_RX_PID2:
          begin
             if (!comm1)                      // token
@@ -342,6 +386,11 @@ module chroma_usb_ls
                next_state = ST_RX_NONTOK;
          end
 
+      // RX_TOKEN: latch the phase from a token PID.
+      // IN (comm3 and not comm2) sets phase 10: a response is owed after the
+      // EOP. OUT, SETUP and SOF set phase 00: their bytes are not kept (v1
+      // has no address match or CRC5). Then RX_WAIT_A for the token's own
+      // bytes.
       ST_RX_TOKEN:                           // IN -> phase 10, OUT / SETUP -> 00
          begin
             cond_out[0] = 1'b0;
@@ -352,6 +401,11 @@ module chroma_usb_ls
             next_state = ST_RX_WAIT_A;
          end
 
+      // RX_NONTOK: a data or handshake PID.
+      // comm0 = 1 is DATA0 / DATA1: phase 11 so the bytes that follow are
+      // pushed into FIFO A, and the CRC is preset (crc_clear, all ones) for
+      // the CRC16 check over them. comm0 = 0 is a handshake: phase 00. Then
+      // RX_WAIT_A.
       ST_RX_NONTOK:                          // data -> phase 11 + CRC start, else 00
          begin
             cond_out[0] = 1'b0;
@@ -374,12 +428,17 @@ module chroma_usb_ls
             end
          end
 
+      // RX_EOP: SE0 was seen, wait for the J after it.
+      // D- high again is the end of the EOP: RX_EOP2.
       ST_RX_EOP:                             // SE0 seen: wait for J
          begin
             if (dm)
                next_state = ST_RX_EOP2;
          end
 
+      // RX_EOP2: is a response owed?
+      // F1 set (phase 10 after an IN token, 11 after a DATA packet) means
+      // yes: RX_EOP3 starts it. Otherwise back to IDLE.
       ST_RX_EOP2:                            // anything to send?  (phase 1x)
          begin
             if (f1)
@@ -388,6 +447,14 @@ module chroma_usb_ls
                next_state = ST_IDLE;
          end
 
+      // RX_EOP3: start the response on the J after the EOP.
+      // comm takes the sync (K0 = 0x80 by comm_load), count1 the half-bit
+      // time, count2 is cleared, and the transmit flags are latched: F0 <= 0
+      // (the line is J), F1 <= cond_out[1] = f0 or fifob_empty, flag2 <=
+      // flag2_v. After a DATA packet (f0): F1 = 1, F2 = 0, a handshake ACK is
+      // pending. After an IN token (not f0): F2 = 1 and F1 = FIFO B empty, so
+      // F1 = 0 sends the bytes the CPU queued in FIFO B and F1 = 1 sends a
+      // NAK. The first bit (the sync's 0) is sent from TX_J_A.
       ST_RX_EOP3:                            // DATA -> ACK (F1, F2 = 0); IN -> FIFO bytes
          begin                               // (F2 = 1, F1 = 0) or NAK (F2 = 1, F1 = 1)
             cond_out[0] = 1'b0;              // entering on J
@@ -417,6 +484,10 @@ module chroma_usb_ls
          end
 
       // ---------------------------------------------------- transmit, line J (cond = 01)
+
+      // TX_J_A: line J for the first half of a bit.
+      // cond = 01 drives D-, OE is on. At count1 zero the timer is reloaded
+      // and the second half starts (TX_J_A2).
       ST_TX_J_A:
          begin
             cond_out[1] = 1'b1; oe_o = 1'b1;
@@ -427,6 +498,9 @@ module chroma_usb_ls
             end
          end
 
+      // TX_J_A2: line J for the second half of a bit.
+      // At count1 zero the timer is reloaded and the next bit is chosen
+      // (TX_J_DEC).
       ST_TX_J_A2:
          begin
             cond_out[1] = 1'b1; oe_o = 1'b1;
@@ -437,6 +511,12 @@ module chroma_usb_ls
             end
          end
 
+      // TX_J_DEC: on J, choose the next bit (NRZI: a 1 stays, a 0 toggles).
+      // Six ones sent (count2_cmp): a stuff bit, a 0 that consumes no shifter
+      // bit, so the line toggles to K (TX_K_A) and count2 is cleared. Next
+      // bit (shift_data) = 1: shift it out, count it, stay on J (TX_J_CHK).
+      // Next bit = 0: shift it out, clear count2, toggle to K (TX_K_CHK, the
+      // INC target).
       ST_TX_J_DEC:                           // next bit: stuff / one (stay J) / zero (to K)
          begin
             cond_out[1] = 1'b1; oe_o = 1'b1;
@@ -462,6 +542,9 @@ module chroma_usb_ls
                next_state   = ST_TX_K_CHK;
          end
 
+      // TX_K_CHK: on K after a shifted bit, is the byte out?
+      // shift_term (the byte's last bit was just taken) goes to TX_K_NEXT for
+      // the next byte; otherwise the bit is timed (TX_K_A).
       ST_TX_K_CHK:
          begin
             cond_out[0] = 1'b1; oe_o = 1'b1;
@@ -471,6 +554,11 @@ module chroma_usb_ls
                next_state = ST_TX_K_A;
          end
 
+      // TX_K_NEXT: the byte is out (on K), is a handshake byte owed?
+      // F1 set: load the handshake into comm, K1 = ACK (0xD2) when F2 = 0 or
+      // K2 = NAK (0x5A) when F2 = 1, and latch F1 <= 0, F2 <= 0 (the EOP
+      // follows it) and F0 <= 1 (K, the level HOLD will keep). Then TX_K_A.
+      // F1 clear: TX_K_NEXT2 looks at the data case.
       ST_TX_K_NEXT:                          // byte done: handshake byte, else NEXT2
          begin
             cond_out[0] = 1'b1; oe_o = 1'b1; // LATCH keeps F0 = K
@@ -488,6 +576,12 @@ module chroma_usb_ls
                next_state = ST_TX_K_NEXT2;
          end
 
+      // TX_K_NEXT2: the next data byte, or the end of the packet.
+      // F1 = 0, F2 = 1 and FIFO B not empty: pop the next byte into comm
+      // (fifo_op with push_pop = FIFO B) and send it (TX_K_A). F2 = 0 (the
+      // handshake byte was the last) or FIFO B empty: the packet is done;
+      // latch F0 <= K so the last bit's level is held for its full bit time
+      // (TX_HOLD_A).
       ST_TX_K_NEXT2:                         // FIFO byte, or hold the last bit then EOP
          begin
             cond_out[0] = 1'b1; oe_o = 1'b1;
@@ -505,6 +599,10 @@ module chroma_usb_ls
          end
 
       // ---------------------------------------------------- transmit, line K (cond = 10)
+
+      // TX_K_A: line K for the first half of a bit.
+      // cond = 10 drives D+, OE is on. At count1 zero the timer is reloaded
+      // and the second half starts (TX_K_A2).
       ST_TX_K_A:
          begin
             cond_out[0] = 1'b1; oe_o = 1'b1;
@@ -515,6 +613,9 @@ module chroma_usb_ls
             end
          end
 
+      // TX_K_A2: line K for the second half of a bit.
+      // At count1 zero the timer is reloaded and the next bit is chosen
+      // (TX_K_DEC).
       ST_TX_K_A2:
          begin
             cond_out[0] = 1'b1; oe_o = 1'b1;
@@ -525,6 +626,10 @@ module chroma_usb_ls
             end
          end
 
+      // TX_K_DEC: on K, choose the next bit (mirror of TX_J_DEC).
+      // Stuff bit: toggle to J (TX_J_A), count2 cleared. Next bit = 1: shift,
+      // count, stay on K (TX_K_CHK). Next bit = 0: shift, clear count2,
+      // toggle to J (TX_J_CHK, the INC target).
       ST_TX_K_DEC:
          begin
             cond_out[0] = 1'b1; oe_o = 1'b1;
@@ -550,6 +655,8 @@ module chroma_usb_ls
                next_state   = ST_TX_J_CHK;
          end
 
+      // TX_J_CHK: on J after a shifted bit, is the byte out?
+      // shift_term goes to TX_J_NEXT; otherwise the bit is timed (TX_J_A).
       ST_TX_J_CHK:
          begin
             cond_out[1] = 1'b1; oe_o = 1'b1;
@@ -559,6 +666,10 @@ module chroma_usb_ls
                next_state = ST_TX_J_A;
          end
 
+      // TX_J_NEXT: the byte is out (on J), is a handshake byte owed?
+      // Mirror of TX_K_NEXT: F1 set loads K1 (ACK) or K2 (NAK) into comm and
+      // latches F1 <= 0, F2 <= 0, F0 <= 0 (J); then TX_J_A. F1 clear:
+      // TX_J_NEXT2.
       ST_TX_J_NEXT:
          begin
             cond_out[1] = 1'b1; oe_o = 1'b1; // LATCH keeps F0 = J; F1 <- 0
@@ -576,6 +687,9 @@ module chroma_usb_ls
                next_state = ST_TX_J_NEXT2;
          end
 
+      // TX_J_NEXT2: the next data byte, or the end of the packet (on J).
+      // Mirror of TX_K_NEXT2: pop the next FIFO B byte and send it (TX_J_A),
+      // or latch F0 <= J and hold the last bit (TX_HOLD_A).
       ST_TX_J_NEXT2:
          begin
             cond_out[1] = 1'b1; oe_o = 1'b1;
@@ -593,6 +707,11 @@ module chroma_usb_ls
          end
 
       // ---------------------------------------------------- last bit held (level from F0), EOP
+
+      // TX_HOLD_A: the last bit's level for its first half bit.
+      // The decision states took the last bit at the start of its bit time,
+      // so its level, F0 (1 = K drives D+, 0 = J drives D-), is held here for
+      // a full bit time. At count1 zero: TX_HOLD_A2.
       ST_TX_HOLD_A:
          begin
             cond_out[0] = 1'b0;
@@ -609,6 +728,8 @@ module chroma_usb_ls
             end
          end
 
+      // TX_HOLD_A2: the last bit's level for its second half bit.
+      // Same level from F0; at count1 zero the EOP starts (TX_SE0_1).
       ST_TX_HOLD_A2:
          begin
             cond_out[0] = 1'b0;
@@ -625,6 +746,9 @@ module chroma_usb_ls
             end
          end
 
+      // TX_SE0_1: the EOP, first half bit of SE0.
+      // Both cond bits low with OE on drive D+ and D- low. The SE0 lasts
+      // three half-bit periods (SE0_1, SE0_2, SE0_3), 1.5 bit times.
       ST_TX_SE0_1:                           // SE0 for 1.5 bits, then release
          begin
             oe_o = 1'b1;
@@ -635,6 +759,8 @@ module chroma_usb_ls
             end
          end
 
+      // TX_SE0_2: the EOP, second half bit of SE0.
+      // At count1 zero: TX_SE0_3.
       ST_TX_SE0_2:
          begin
             oe_o = 1'b1;
@@ -645,6 +771,9 @@ module chroma_usb_ls
             end
          end
 
+      // TX_SE0_3: the EOP, third half bit of SE0, then release.
+      // At count1 zero OE drops: the pull-up returns the line to J and the
+      // chroma is back in IDLE for the next packet.
       ST_TX_SE0_3:
          begin
             oe_o = 1'b1;

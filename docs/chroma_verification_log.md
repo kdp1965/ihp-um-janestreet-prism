@@ -608,3 +608,98 @@ Open:
     sibling of the Manchester recoverer, ideally sharing its edge
     detector and timer) plus a TX serializer, and the pull-up on D+:
     noted for a future spin.
+42. **USB full speed in simulation (2026-12-20, branch usb-fs).**  12 Mb/s
+    is 5 clocks per bit at 60 MHz: too few for a state per bit, so the bit
+    level moved into the RTL.  The Manchester recoverer gained an NRZI
+    mode (CFG3[30]: D+ falling arms it, every edge re-times it, the bit
+    after six ones is dropped, SE0 or seven idle bits stop it) that shifts
+    its bits into comm and the CRC itself, and an NRZI transmitter on
+    timer 2 (CFG3[31]) sends comm's bits with stuffing and the EOP.  The
+    chroma (`chroma_usb_fs`, 32 states) sees only bytes and so has room
+    for the address match, two endpoints, the CRC-16 check and the token
+    bytes in FIFO A; `test_usb_fs_device` passes with the host at 5.0,
+    4.85 and 5.15 clocks per bit, and the Manchester and low-speed tests
+    still pass.  Compiler lesson re-learnt the hard way: a plain `else` to
+    the next declared state is the INC bit and the target loops back on
+    no match, so a 3-leg state's `else` target must either always jump or
+    spell its "stay" out as a condition; states were renumbered for it.
+    Board, the same evening: no rework needed, R50 (the SPI target's IO3
+    pull-up) changed to 1.5 k and both J13 jumpers on put it on D+;
+    JP_USB_PU open.  First build: SET_ADDRESS and GET_DESCRIPTOR arrived
+    and were ACKed, then silence: the host's IN caught FIFO B half
+    written (the chroma sends as soon as an IN finds the FIFO non-empty,
+    and a full-speed host retries a NAKed IN within tens of microseconds),
+    so the descriptor went out truncated and the Mac gave up on the port.
+    Fix in the firmware: COMPARE 0 ("for the odd endpoint") while the
+    packet is written, 0xFF when complete; simulated first (test phases
+    for the host's status-stage OUT ZLP and the gated queue).  Then a
+    clean enumeration as "PRISM USB FS device" at full speed, 416 SETUPs,
+    0 bad records; GET / SET 200 each, 0 failures.  FIFO B as shard 1's
+    SRAM FIFO (simulated: a 64-byte IN streams at 5 clocks per bit) lets
+    endpoint 0 use 64-byte packets: GET 0.83 ms, 63-byte SET 2.4 ms.
+43. **USB full speed at 48 MHz: the token that read as SOF (2026-12-21).**
+    The 60 MHz Arty build misses slow-corner timing on the SRAM FIFO paths
+    (-2.8 ns), so a 48 MHz build (4 clocks per bit, +0.02 ns) was made.  It
+    enumerated as far as SET_ADDRESS, NAKed the status-stage INs about 25
+    times and then ignored one; the host retried twice and reset the bus.
+    Saleae: the unanswered token bit-identical to the answered ones, no
+    OE from the device.  Tracer (trigger = an edge on input 4): the PID
+    state read comm3 = 0, comm2 = 1, a SOF, and the chroma took the ignore
+    path.  Ruled out with evidence: FIFO B's empty flag (dumps taken after
+    a bus reset had fooled us), the state table (read back at a
+    breakpoint), the firmware's timing (prints buffered, rdcycle stamps:
+    the CPU had not touched a register yet), single-edge sampling, and a
+    glitch on the D+ edge (an edge-blanking fix stayed in, the failure
+    did not change).  The recoverer's own strobe on a debug pin: answered
+    tokens one strobe per bit, unanswered ones strobe pairs 60 / 110 ns.
+    Root cause: the DDR path resets the bit phase on whichever half clock
+    sees the edge first, so D+ transitions near the falling clock edge are
+    caught by alternating halves and the strobes come 3 and 5 clocks
+    apart; the chroma reads the PID 3 clocks after shift_term, and at 4
+    clocks per bit a 3-clock gap shifts the next bit in first.  Fix in
+    `prism_mrx.v`: minimum strobe spacing = bit clocks - 1 (a full bit
+    overflowed the queue with a 3 % fast host).  `test_usb_fs_48` (host
+    edges 1 ns either side of the falling clock edge) fails on the old
+    RTL and passes on the new; the edge-phase sweep gives 32 / 32 at 5 and
+    4 clocks per bit on the new recoverer, 28 / 32 at 4 on the old.  Board:
+    the fixed 48 MHz bitstream enumerates on the first plug, the strobe
+    histogram's 3-clock bin falls from 5 % to 0.08 %; the 60 MHz bitstream
+    was never affected (4 / 6 against a 5-clock budget).  Same day, the
+    nsh-over-CDC stall: the driver's FIFO B guard (count2 = 0xFF while
+    writing) left bulk INs unanswered, three in a row halted the pipe;
+    the chroma's IN decision now NAKs until host bit 0 says the packet is
+    ready (endpoint bit 3 dropped; endpoints 8 to 15 alias 0 to 7).  2250
+    bytes of shell output complete at 60 and 48 MHz.  Traps: dumps after
+    a bus reset are post-mortems; a 1-clock debug pulse smears ±15 ns at
+    the probe (use 2 clocks); re-programming over JTAG leaves TinyQV
+    unbooted until the bridge's QSPI set-up runs.
+44. **USB full-speed host (2026-12-22).**  `chroma_usb_fs_host` (24 states)
+    on the device's hardware plus one RTL hook: `pin_out[1]` forces SE0 in
+    the NRZI transmitter for the bus reset, registered inside (the
+    unregistered version was a combinational loop through exec and
+    synthesis died).  The CPU builds the packets, the chroma sends them,
+    waits for the answer with a 20-bit-time timeout, checks the CRC-16 and
+    ACKs; `test_usb_fs_host` and `test_usb_fs_host_4` pass nine scenarios
+    at 5 and 4 clocks per bit with the suite's host model as the peer
+    (arm the peer's receive after the register writes that fill FIFO B:
+    seventeen of them take over 2000 clocks).  Board, with the test board
+    in host mode and `build/prism_arty_h60.bit`: an FTDI TTL232R-3V3 cable
+    enumerated on the first run (157 transactions, 85 NAKs, 0 timeouts);
+    without the SE0 hook it had stayed in the Powered state.  The FTDI SIO
+    set-up and a 115200 baud bulk loopback over the cable's TX-to-RX wire:
+    59 / 59 lines in 60 s, 4 ms a round trip.  Firmware lesson: check the
+    CRC-16 of received DATA packets, since the chroma withholds the ACK on
+    a bad one and the device repeats it; the first run flipped its toggle
+    on a bad packet and dropped the repeat.  12 bad packets and 48
+    no-answer timeouts in 62 000 transactions, all recovered by retry.
+45. **A thumb drive's boot sector (2026-12-22).**  The same program on a
+    16 GB mass-storage drive (high speed falling back to full speed, 64-byte
+    endpoint 0 on the SRAM FIFO): enumeration, then the bulk-only transport
+    with CBW / data / CSW and CLEAR_FEATURE on a data-stage STALL: TEST
+    UNIT READY, INQUIRY, READ CAPACITY (31 129 600 × 512) and READ(10) of
+    block 0 in 19.6 ms: a master boot record, 55 AA, one FAT32 partition of
+    15 199 MB.  Traps: a debug-UART listener piped through `grep` died
+    twice at the same line and looked like a chip hang (log the raw UART to
+    a file); a drive left configured when the chip was restarted ignored
+    three later bus resets until re-plugged, so the program now restarts
+    its session when both lines stay low for 100 ms.

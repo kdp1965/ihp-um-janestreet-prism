@@ -5,8 +5,16 @@
 Tapeout QSPI Pmod alone on JB.  Status
 2026-12-10: TinyQV runs `test/hello.hex` from the Pmod's flash at 60 MHz and
 prints on the USB-UART; PRISM itself has not been exercised on the board.
-`arty_a7/bitstreams/prism_arty_testboard.bit` (2026-12-19) is the current
-build: the 60 MHz RTL with the Pmods in the PRISM test board's order (JA
+`arty_a7/build/prism_arty_h60.bit` (2026-12-22) is the current build: the
+usb-fs RTL (NRZI receive / transmit for USB full speed, CFG3[31:30], the
+recoverer's minimum strobe spacing, the forced-SE0 hook for the host chroma)
+with the test board's Pmod order; setup -2.74 ns at the slow corner like the
+builds before it, fine on the bench at room temperature.  `prism_arty_h48.bit`
+is the same RTL at 48 MHz (4 clocks per USB bit, -0.49 ns, the Ethernet chroma
+needs 60), `prism_arty_gap1.bit` the 48 MHz device-only build that confirmed the
+strobe-spacing fix, and `bitstreams/prism_arty_usbfs.bit` (2026-12-20) the
+usb-fs device RTL before those fixes.  `prism_arty_testboard.bit` (2026-12-19) is the main RTL
+before it: the 60 MHz RTL with the Pmods in the PRISM test board's order (JA
 `uo_out`, JB `uio`, JC `ui_in`).  On the test board it identified the W25Q128
 and both APS6404L, ran hello and dma_verify (24/24) and booted NuttX with the
 VGA checker at 525 lines.  `prism_arty_rtl60.bit` (2026-12-18) is the same RTL
@@ -113,3 +121,6 @@ build at -2.26 ns:
 | ethwire | debug | link pulses on, one broadcast frame a second for a real line (2026-12-20: a switch links at 10 Mbit, the frames reach a tcpdump on the LAN) |
 | ethsniff | debug | eth_rx + RX DMA ring on a real line: 41/41 LAN frames crc=OK in 25 s on the PRISM test board's RJ45 |
 | usbdev | debug | usb_ls on the test board's J_USB: a Mac enumerates "PRISM USB LS device" (2026-12-20, through a USB-C adapter's hub); re-plug the cable after a reload, the pull-up hides the reset from the host |
+| usbdev_fs | debug | usb_fs (the NRZI front end, CFG3[31:30]) on J_USB with the 1.5 k pull-up on D+ (R50 1.5 k, both J13 jumpers, JP_USB_PU open): a Mac enumerates "PRISM USB FS device" at full speed (2026-12-20), 64-byte endpoint 0 on the SRAM FIFO; re-plug after a reload |
+| usbdev_fs at 48 MHz, NuttX usbfs | debug | the 48 MHz bitstream NAKed ~25 INs and went silent until the recoverer's minimum strobe spacing (2026-12-21, log item 43); with it, and the chroma's "packet ready" bit, NuttX's CDC ACM console runs nsh at 48 and 60 MHz (2250-byte transcripts complete) |
+| usbhost_fs | debug | usb_fs_host with the test board in host mode (USBH power jumper on, `build/prism_arty_h60.bit`): bus reset, SOFs, full enumeration of an FTDI TTL232R-3V3 (157 transactions, 0 timeouts), FTDI set-up and 115200 bulk loopback 59/59 over the cable's TX-to-RX wire (2026-12-22); a 16 GB thumb drive enumerated and its boot sector read over bulk-only SCSI in 19.6 ms (MBR, one FAT32 partition); `make CLK_MHZ=48` for the 48 MHz bitstream |

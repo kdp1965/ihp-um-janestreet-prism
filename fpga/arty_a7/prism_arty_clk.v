@@ -1,6 +1,7 @@
 // The Arty's 100 MHz oscillator to the project clock through an MMCM.
 // CLK_MHZ picks the setting: 60 (info.yaml's clock, the Ethernet
-// chroma's), 64 (TinyQV's default), 50, 40 or 32.  clk25 is the Ethernet PHY's 25 MHz reference.
+// chroma's), 64 (TinyQV's default), 48 (4 clocks per USB full-speed bit; the SRAM FIFO paths
+// miss 60 MHz by 2.8 ns at the slow corner), 50, 40 or 32.  clk25 is the Ethernet PHY's 25 MHz reference.
 // Under Verilator (lint) a divide-by-two and a divide-by-four stand in.
 module prism_arty_clk
 #(
@@ -22,10 +23,10 @@ module prism_arty_clk
    assign locked  = 1'b1;
 `else
    // VCO = 100 MHz x MULT (600 .. 1200 MHz), project clock = VCO / DIV
-   localparam real MULT  = CLK_MHZ == 64 ? 8.0  : CLK_MHZ == 60 ? 9.0  : CLK_MHZ == 32 ? 8.0 : 10.0;
-   localparam real DIV   = CLK_MHZ == 64 ? 12.5 : CLK_MHZ == 60 ? 15.0 : CLK_MHZ == 32 ? 25.0 :
+   localparam real MULT  = CLK_MHZ == 64 ? 8.0  : CLK_MHZ == 60 ? 9.0  : CLK_MHZ == 48 ? 12.0 : CLK_MHZ == 32 ? 8.0 : 10.0;
+   localparam real DIV   = CLK_MHZ == 64 ? 12.5 : CLK_MHZ == 60 ? 15.0 : CLK_MHZ == 48 ? 25.0 : CLK_MHZ == 32 ? 25.0 :
                            CLK_MHZ == 50 ? 20.0 : 25.0;
-   localparam      DIV25 = CLK_MHZ == 64 ? 32   : CLK_MHZ == 60 ? 36   : CLK_MHZ == 32 ? 32 : 40;
+   localparam      DIV25 = CLK_MHZ == 64 ? 32   : CLK_MHZ == 60 ? 36   : CLK_MHZ == 48 ? 48   : CLK_MHZ == 32 ? 32 : 40;
 
    wire           clkfb;
    wire           clk_mmcm;

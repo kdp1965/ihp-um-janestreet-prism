@@ -27,7 +27,7 @@ host) for bytes to send and FIFO A (read by the host) for bytes received.
 | Level | Meaning |
 | --- | --- |
 | **RTL** | The named cocotb test in `test/user_peripherals/prism/`, which loads the chroma through the CFGMEM loader and drives the pins with a model of the other device. |
-| **Gate level** | The same test, unchanged, on the netlist of the layout. Every chroma test below passed on the current layout (`gamepad_b`, 41 PRISM tests passed, unit delay). |
+| **Gate level** | The same test, unchanged, on the netlist of the layout. Every chroma test below passed on the current layout candidate (`scr60`, 2026-12-22: the PRISM suite at 113 tests, 0 failures, 3 skipped; earlier `gamepad_b`, 41 tests), unit delay. |
 | **FPGA** | Run on the Arty A7 build with real hardware. Recorded in [chroma_verification_log.md](chroma_verification_log.md). |
 
 **FPGA status at a glance.**  Only the VGA pair has been run on the board
@@ -50,6 +50,8 @@ as the board work proceeds.
 | [gpio24](#gpio24) | 24-bit GPIO expander | one shard | `test_gpio24` | not yet run |
 | [pio](#pio) | Logic analyser / waveform generator | unfractured | `test_pio` | not yet run |
 | [usb_ls](#usb_ls) | USB low-speed device | unfractured | `test_usb_device` | enumerated by a Mac (2026-12-20) |
+| [usb_fs](#usb_fs) | USB full-speed device | unfractured | `test_usb_fs_device`, `test_usb_fs_48` | enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM (2026-12-21) |
+| [usb_fs_host](#usb_fs_host) | USB full-speed host | unfractured | `test_usb_fs_host`, `test_usb_fs_host_4` | enumerates an FTDI cable and a thumb drive, bulk loopback, boot sector read (2026-12-22) |
 | [eth_tx](#eth_tx) | 10BASE-T transmit | one shard | `test_ethernet_tx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
 | [eth_rx](#eth_rx) | 10BASE-T receive | one shard | `test_ethernet_rx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
 | [can_tx](#can_tx) | CAN 2.0A transmit | one shard | `test_can_tx`, `test_can_loop` | not yet run |
@@ -339,6 +341,142 @@ resynchronisation during a packet.
   possible at low speed (no bulk endpoints) nor on this chroma (it does
   not report tokens, so endpoints cannot be told apart); a full-speed
   device would need an NRZI front end in the RTL.
+
+## usb_fs
+
+A USB full-speed (12 Mb/s) device on the NRZI front end (CFG3[31:30]):
+the hardware recovers, unstuffs and shifts the bits and the chroma works
+on bytes, so it has the states for what the low-speed one left out.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_usb_fs.v` |
+| Machine | unfractured, both FIFOs, 32 states |
+| Pins | D+ in `ui_in[4]`, D− in `ui_in[5]`, D+ out `uo_out[2]`, D− out `uo_out[3]`, OE `uo_out[4]` (external tri-state buffers, 1.5 k pull-up on D+) |
+| Datapath | recoverer in NRZI mode (5 clocks per bit, DDR), NRZI transmitter on timer 2, comm with comm[3:0] and comm == K3 on slots, count1 as the turnaround timer, count2 as the odd-endpoint address, CRC-16 over the hardware shifts, constants for the sync, ACK, NAK and the address |
+| Host | Address: K3 = addr (even endpoints), count2 = 0x80 \| addr (odd). SETUP / OUT to us: both token bytes, then the DATA packet's PID, payload and CRC-16 land in FIFO A; a good CRC is ACKed with a host interrupt, a bad one gets no answer. IN: the packet the host queued in FIFO B (PID, payload, CRC-16) is sent when its tag matches the endpoint (COMPARE 0 = for endpoint 1, 0xFF = for endpoint 0), otherwise NAK; endpoints 2 and up NAK. Other addresses and SOF are ignored. |
+
+Not in this version: CRC-5 on tokens, the DATA0 / DATA1 toggle and the
+CRC-16 on transmit (the CPU writes the PID and the CRC), retransmission,
+STALL, IN endpoints above 1.
+
+**Verification**
+
+- RTL, `test_usb_fs_device`: the host model drives the lines at 5 clocks
+  per bit, and 3 % fast and slow: SETUP + DATA0 ACKed and in FIFO A; IN
+  with FIFO B empty NAKed; IN answered from FIFO B; a zero-length IN;
+  another address and SOF ignored; address 7 with an IN to endpoint 1 by
+  tag, endpoint 2 NAKed, a 32-byte OUT to endpoint 1; a bad CRC gets no
+  ACK.
+- RTL, `test_usb_fs_48`: the device at 4 clocks per bit (a 48 MHz tile)
+  with the host model's D+ edges placed 1 ns either side of the falling
+  clock edge.  Fails on the recoverer before the minimum-strobe-spacing fix
+  (no NAK to the first IN, the board's symptom), passes after it.  The
+  phase sweep behind it (32 edge phases per bit length, `SWEEP` in
+  `test.py`) passes 32 of 32 at 5 and at 4 clocks per bit.
+- Gate level: `test_usb_fs_device` passed on the usbfs_w20 and usbfs_s54
+  netlists (2026-12-21, whole suite 42 pass / 0 fail / 3 skip).
+- **FPGA: enumerated by a Mac at full speed (2026-12-20).**  The test board
+  with R50 changed to 1.5 k and both J13 jumpers on (the ui4 row to USB D+
+  and to the SPI target's IO3, whose pull-up then sits on D+), JP_USB_PU
+  open; `test/programs/usbdev_fs` serves the control transfers.  Clean
+  enumeration (address, device, strings, configuration, SET_CONFIGURATION:
+  416 SETUPs, 0 bad records) and the vendor GET / SET transport: 200 of
+  each, 0 failures.  With endpoint 0 at 64 bytes on shard 1's SRAM FIFO a
+  GET takes 0.83 ms and a 63-byte SET 2.4 ms (26 KB/s in), against 3.8 ms
+  and 2.9 ms with 8-byte packets.  The one lesson: the chroma sends FIFO B
+  as soon as an IN finds it non-empty and tagged, and a full-speed host
+  retries a NAKed IN every few tens of microseconds, so the first build's
+  descriptor went out half-written and the host gave up.  The firmware
+  tags the packet "for the odd endpoint" (COMPARE 0) while it writes and
+  "for endpoint 0" (0xFF) when it is complete.
+- **FPGA at 48 MHz (2026-12-21): the token that read as SOF.**  The
+  48 MHz build (4 clocks per bit) NAKed about 25 INs and then ignored one;
+  the tracer showed its PID decoded as SOF, the Saleae showed the token
+  bit-identical to the ones before.  Root cause in the recoverer: its
+  double-edge path re-times the bit phase on whichever half clock sees an
+  edge first, and with the host's D+ transitions near the falling clock
+  edge the sample strobes alternate 3 and 5 clocks apart while the chroma
+  reads the PID 3 clocks after the shift.  Fix in `prism_mrx.v`: a minimum
+  strobe spacing of one bit less a clock.  The fixed 48 MHz bitstream
+  enumerates on the first plug; the 60 MHz one (4 / 6 clock jitter against
+  a 5-clock budget) never had the problem.  Log item 43 and the blog post
+  "The token that went quiet" have the whole hunt.
+- **FPGA: nsh over CDC ACM (2026-12-21).**  NuttX's `usbfs` configuration
+  runs the shell over a CDC ACM port (`/dev/cu.usbmodem*` on the Mac).
+  Its stall after a few lines was the driver's FIFO B guard (count2 = 0xFF
+  while writing a packet) leaving bulk INs unanswered: three in a row and
+  the host halts the pipe.  The chroma's IN decision gained a "packet
+  ready" input on host bit 0 in place of endpoint bit 3 (endpoints 8 to 15
+  alias 0 to 7) and NAKs until the firmware sets it; 2250 bytes of shell
+  output complete at 60 MHz, the same at 48.
+
+## usb_fs_host
+
+The host end of the full-speed bus, on the same pins and the same NRZI
+hardware as `usb_fs`.  The CPU builds every packet (token with its CRC-5,
+DATA with its CRC-16, the SOF each millisecond) and the chroma is the
+packet engine: it sends what is queued, splits the token from the DATA
+packet behind it, waits for the device's answer with a timeout, receives
+it into FIFO A with the CRC checked, ACKs good data and interrupts.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_usb_fs_host.v` |
+| Machine | unfractured, both FIFOs, 24 states |
+| Pins | D+ in `ui_in[4]`, D− in `ui_in[5]`, D+ out `uo_out[2]`, D− out `uo_out[3]`, OE `uo_out[4]`; the host side has the 15 k pull-downs and supplies VBUS (the test board's USBH power jumper) |
+| Datapath | recoverer in NRZI mode, NRZI transmitter on timer 2 with the forced-SE0 hook (`pin_out[1]` holds D+ = D− = 0 with OE for a bus reset), count3 against limit3 = 3 (the token's three bytes, then the turnaround periods), count1 on PRELOAD = 5 bit times, CRC-16 over the received bits (residue 0xB001), constants for the sync (0x80) and the ACK (0xD2), flags for "no answer expected" and "DATA packet follows", COMPARE as the data-follows marker |
+| Host | One transaction: clear host bit 0, write FIFO B = token (PID, {endp[0], addr}, {crc5, endp[3:1]}) followed for OUT / SETUP by the DATA packet (PID, payload, CRC-16), write COMPARE (0 = a DATA packet follows, 1 = token only), set host bit 0 (host = 11 for a SOF: go, no answer).  The answer lands in FIFO A: a handshake PID, or DATA PID + payload + CRC-16 (a good CRC is ACKed 6 bit times after the device's EOP and the interrupt follows the ACK; a bad one is not ACKed, the interrupt comes at once and the CRC register is not the residue), or nothing after 20 bit times (interrupt with FIFO A empty).  Bus reset: host = 10 with FIFO B empty holds SE0 until the CPU clears it (10 ms is the CPU's timing).  Registers: CFG2 0x7806500F, CONST 0xD280, PRELOAD 5 × bit clocks, limit3 3 (written after enable), CRC 0xA001 / 0xB001, shard 1 CFG0 = TX (+ SRAM for packets over 16 bytes). |
+
+Not in this version: low speed and the PRE token, attach detection (the
+CPU reads the line state), a NAK of received data, split and isochronous
+transactions.  Retries, data toggles, timeouts beyond the chroma's and the
+whole protocol above packets are the CPU's: `test/programs/usbhost_fs`
+enumerates a device, drives an FTDI serial cable and reads a mass-storage
+device's boot sector in about 600 lines of C.
+
+**Verification**
+
+- RTL, `test_usb_fs_host` (5 clocks per bit) and `test_usb_fs_host_4` (4):
+  the device end is the test suite's USB host model used as a peer.  Bus
+  reset holds SE0 while host bit 1 is set; SETUP + DATA0 is ACKed by the
+  device and the ACK lands in FIFO A; an IN answered with DATA1 is ACKed
+  by the chroma (30 clocks after the EOP at 5 clocks per bit, 24 at 4) and
+  delivered with its CRC; an IN NAKed; an IN with no answer times out with
+  FIFO A empty and the chroma back in IDLE; a bad CRC is delivered but not
+  ACKed and the CRC register shows it; an OUT with a zero-length DATA1 is
+  ACKed; a SOF gets no interrupt; a SETUP to address 5, endpoint 1.
+- Gate level: `test_usb_fs_host`, `test_usb_fs_host_4` and `test_usb_fs_host_reset`
+  passed on the scr60 netlist (the whole PRISM suite there: 113 tests, 0
+  failures, 3 skipped as always, unit delay, 2026-12-22).
+- **FPGA: an FTDI cable enumerated and looped back (2026-12-22).**  The
+  test board in host mode (USBH power jumper on, `build/prism_arty_h60.bit`
+  with the SE0 hook) and `test/programs/usbhost_fs`: 20 ms of SE0, SOFs at
+  1000 a second, then GET_DESCRIPTOR, SET_ADDRESS, device, configuration
+  (one vendor interface, bulk IN 0x81 and OUT 0x02, 64 bytes), strings
+  "FTDI" / "TTL232R-3V3" and SET_CONFIGURATION in 157 transactions, 85 of
+  them NAKs, 0 timeouts.  Without the SE0 hook the same device sat in the
+  Powered state and answered nothing: a real bus reset is not optional.
+  Then the FTDI SIO set-up (reset, 115200 8N1, no flow control, DTR / RTS,
+  2 ms latency) and a bulk loopback with the cable's TX wired to its RX:
+  59 of 59 lines back intact in a 60 s soak, about 4 ms a round trip with
+  3 IN polls each, every IN packet led by the two FTDI status bytes.  The
+  one firmware lesson: check the CRC-16 of every DATA packet taken from
+  FIFO A.  The chroma withholds its ACK on a bad CRC and the device
+  repeats the packet; the firmware that trusted the bytes flipped its
+  toggle and dropped the repeat as a duplicate (1 mismatch in 19 before
+  the check, 12 bad packets caught and recovered in 62 000 transactions
+  after it).
+- **FPGA: a thumb drive's boot sector (2026-12-22).**  A 16 GB drive
+  (a high-speed device falling back to full speed, endpoint 0 at 64
+  bytes on the SRAM FIFO, class 08/06/50) enumerated the same way, then
+  the bulk-only transport: GET MAX LUN, TEST UNIT READY, INQUIRY
+  ("VendorCo ProductCode"), READ CAPACITY (31 129 600 blocks of 512 bytes)
+  and READ(10) of block 0 in 19.6 ms, a master boot record with the 55 AA
+  signature and one FAT32 partition of 15 199 MB.  Status: STALL on the
+  data stage is cleared with CLEAR_FEATURE, the CSW's signature and tag
+  are checked, and the program restarts its session when both lines stay
+  low for 100 ms, so the drive can be re-plugged without a reload.
 
 ## eth_tx
 

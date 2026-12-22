@@ -26,6 +26,8 @@ from user_peripherals.prism.chroma_pio import *
 from user_peripherals.prism.chroma_spi_master import *
 from user_peripherals.prism.chroma_onewire import *
 from user_peripherals.prism.chroma_usb_ls import *
+from user_peripherals.prism.chroma_usb_fs import *
+from user_peripherals.prism.chroma_usb_fs_host import *
 from user_peripherals.prism.chroma_eth_tx import *
 from user_peripherals.prism.chroma_eth_rx import *
 from user_peripherals.prism.chroma_counter import *
@@ -4489,3 +4491,566 @@ class HdlcLoopTest(PrismTest):
         dut.ui_in[2].value = 0
         dut.ui_in[3].value = 0
 
+
+# =============================================================================
+# Full-speed USB device Chroma unit test
+# =============================================================================
+class UsbFs48Test(PrismTest):
+    ''' The USB full-speed device at 4 clocks per bit (the 48 MHz FPGA
+        build) with the host's D+ rising 1 ns before and falling 1 ns after
+        the falling clock edge: the two halves of the double-edge sampler
+        see alternate edges and the recoverer's strobes would come 3 and 5
+        clocks apart.  The chroma reads the PID three clocks after the byte
+        completes, so a 3-clock gap shifts the next bit in first and an IN
+        token decodes as a SOF (the board's silence after 25 NAKs,
+        2026-12-21).  The recoverer now holds an early strobe one clock. '''
+    name = "USB full-speed device at 4 clocks per bit, edges at the falling clock edge"
+    BIT = 4.0
+    EDGE = (7.0, 9.0)        # (rise, fall) ns after the rising clock edge; the 16 ns bench clock falls at 8
+
+    async def run(self):
+        tqv, bench, BIT = self.tqv, self.bench, self.BIT
+        nbit = int(BIT)
+        host = self.start(usb.UsbHost(self.dut, BIT, fs=True, edge_ns=self.EDGE))
+        await tqv.write_word_reg(REG_CFG3, 4 | (1 << 3) | (nbit << 4) | (1 << 8) | CFG3_MRX_DDR | CFG3_NRZI_RX | CFG3_NRZI_TX)
+        await tqv.write_word_reg(REG_PRELOAD2, nbit - 1)                      # bit clock
+        await tqv.write_word_reg(REG_COMM_PINS, 0x22000)
+        await tqv.write_word_reg(REG_CFG2, 0xD876500F)
+        await tqv.write_word_reg(REG_CONST, (0x5A << 16) | (0xD2 << 8) | 0x80)
+        await tqv.write_byte_reg(REG_COUNT2, 0x80)
+        await tqv.write_byte_reg(REG_COMPARE, 0xFF)
+        await tqv.write_word_reg(REG_PRELOAD, (14 * nbit + 2) // 5)           # turnaround: J bit + 2 bit times (the firmware's formula: 11 at 4, 14 at 5)
+        await tqv.write_word_reg(REG_CRC_POLY, 0xA001)
+        await tqv.write_word_reg(REG_CRC_EXP, 0xB001)
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)
+        await bench.load_chroma(chroma_usb_fs, chroma_usb_fs_ctrlReg | CFG_FIFO_SRAM, chroma_usb_fs_pinmuxReg)
+        await tqv.write_byte_reg(REG_COUNT2, 0x80)
+        await self.clocks(int(8 * BIT))
+        for phase in range(6):                                                # six host phases against the clock
+            self.log(f"IN with nothing queued -> NAK (phase {phase})")
+            await host.send(usb.token_bits(usb.PID_IN, 0, 0))
+            reply = await host.receive()
+            assert reply == [usb.PID_NAK], f"phase {phase}: {reply}"
+            await self.clocks(int(4 * BIT) + phase)
+        self.log("IN -> DATA1 from FIFO B")
+        resp = [0x12, 0x01, 0x10, 0x01]
+        await tqv.write_byte_reg(REG_HOST, 0x00)                              # not ready while writing
+        for b in [usb.PID_DATA1] + resp + usb.crc16(resp):
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+        await tqv.write_byte_reg(REG_COMPARE, 0xFF)
+        await tqv.write_byte_reg(REG_HOST, 0x01)                              # ready
+        await host.send(usb.token_bits(usb.PID_IN, 0, 0))
+        reply = await host.receive()
+        assert reply == [usb.PID_DATA1] + resp + usb.crc16(resp), [hex(x) for x in (reply or [])]
+        self.log("SETUP + DATA0 -> ACK, record in FIFO A")
+        payload = [0x00, 0x05, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00]            # SET_ADDRESS 7
+        await host.send(usb.token_bits(usb.PID_SETUP, 0, 0))
+        await host.send(usb.data_bits(usb.PID_DATA0, payload))
+        reply = await host.receive()
+        assert reply == [usb.PID_ACK], reply
+        st = await tqv.read_word_reg(REG_FIFO_ST)
+        assert (st >> 8) & 0x3FFF == 3 + len(payload) + 2, f"FIFO A holds {(st >> 8) & 0x3FFF} ({st:#x})"
+
+
+def usb_fs_phase_class(bit, rise, fall):
+    ''' UsbFs48Test at `bit` clocks per bit with the host's D+ rising `rise` ns
+        and falling `fall` ns after the rising clock edge (16 ns period): one
+        point of the edge-phase sweep. '''
+    class UsbFsPhase(UsbFs48Test):
+        name = f"USB full-speed device at {bit} clocks per bit, D+ rise {rise} ns / fall {fall} ns"
+        BIT = float(bit)
+        EDGE = (float(rise), float(fall))
+    return UsbFsPhase
+
+
+class UsbFsDeviceTest(PrismTest):
+    ''' USB full-speed device: the bit level is hardware (CFG3[31:30], the
+        NRZI recoverer and transmitter at 5 clocks per bit), the chroma works
+        on bytes.  Tokens to our address are matched (K3 for even endpoints,
+        count2 for odd ones); SETUP / OUT tokens and their DATA packet land
+        in FIFO A (token bytes, PID, payload, CRC16) and are ACKed; IN is
+        answered from FIFO B when the packet is complete (host_in[0] =
+        ready, cleared by the host before it writes and set after the tag)
+        and its tag (COMPARE) says the queued packet is for that endpoint,
+        else NAKed: every IN to us gets an answer.  The host runs at BIT
+        clocks per bit, fractional. '''
+    name = "USB full-speed device Chroma"
+    BIT = 5.0
+
+    @staticmethod
+    def token_bytes(pid, addr, endp):
+        bits = usb.token_bits(pid, addr, endp)
+        return [sum(bits[8 * k + i] << i for i in range(8)) for k in range(2, 4)]
+
+    async def set_address(self, addr):
+        tqv = self.tqv
+        await tqv.write_word_reg(REG_CONST, (addr << 24) | (0x5A << 16) | (0xD2 << 8) | 0x80)
+        await tqv.write_byte_reg(REG_COUNT2, 0x80 | addr)                      # odd-endpoint match
+
+    async def fifo_a(self, n):
+        tqv = self.tqv
+        st = await tqv.read_word_reg(REG_FIFO_ST)
+        assert (st >> 8) & 0x3FFF == n, f"FIFO A holds {(st >> 8) & 0x3FFF}, expected {n} ({st:#x})"
+        return [await tqv.read_byte_reg(REG_FIFO) for _ in range(n)]
+
+    async def queue_b(self, pid, payload, for_odd):
+        tqv = self.tqv
+        await tqv.write_byte_reg(REG_HOST, 0x00)                              # not ready: INs are NAKed meanwhile
+        for b in [pid] + list(payload) + usb.crc16(payload):
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+        await tqv.write_byte_reg(REG_COMPARE, 0x00 if for_odd else 0xFF)      # the packet's endpoint tag
+        await tqv.write_byte_reg(REG_HOST, 0x01)                              # ready
+
+    async def run(self):
+        tqv, bench, BIT = self.tqv, self.bench, self.BIT
+        host = self.start(usb.UsbHost(self.dut, BIT, fs=True))                # idle J (D+ high)
+        await tqv.write_word_reg(REG_CFG3, 4 | (1 << 3) | (5 << 4) | (1 << 8) | CFG3_MRX_DDR | CFG3_NRZI_RX | CFG3_NRZI_TX)
+        await tqv.write_word_reg(REG_PRELOAD2, 4)                             # bit clock: 5 clocks
+        await tqv.write_word_reg(REG_COMM_PINS, 0x22000)                      # uo_out[2] D+, [3] D-, [4] OE
+        await tqv.write_word_reg(REG_CFG2, 0xD876500F)                        # in16 busy, in19 comm0, in28-30 comm1-3, in31 match
+        await self.set_address(0)
+        await tqv.write_byte_reg(REG_COMPARE, 0xFF)                           # nothing queued for the odd endpoint
+        await tqv.write_word_reg(REG_PRELOAD, 14)                             # turnaround: J bit + 2 bit times
+        await tqv.write_word_reg(REG_CRC_POLY, 0xA001)                        # CRC-16/USB, reflected
+        await tqv.write_word_reg(REG_CRC_EXP, 0xB001)                         # its residual
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)          # FIFO B = TX (host writes)
+        await bench.load_chroma(chroma_usb_fs, chroma_usb_fs_ctrlReg | CFG_FIFO_SRAM, chroma_usb_fs_pinmuxReg)
+        await self.set_address(0)                                             # count2 holds only while enabled
+        await self.clocks(int(8 * BIT))
+        assert host.device_lines()[2] == 0                                    # not driving
+
+        self.log("SETUP + DATA0 -> ACK, token and data in FIFO A")
+        payload = [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00]            # GET_DESCRIPTOR
+        await host.send(usb.token_bits(usb.PID_SETUP, 0, 0))
+        await host.send(usb.data_bits(usb.PID_DATA0, payload))
+        reply = await host.receive()
+        assert reply == [usb.PID_ACK], reply
+        got = await self.fifo_a(3 + len(payload) + 2)
+        want = self.token_bytes(usb.PID_SETUP, 0, 0) + [usb.PID_DATA0] + payload + usb.crc16(payload)
+        assert got == want, [hex(x) for x in got]
+
+        self.log("IN with nothing queued -> NAK")
+        await host.send(usb.token_bits(usb.PID_IN, 0, 0))
+        reply = await host.receive()
+        assert reply == [usb.PID_NAK], reply
+
+        self.log("IN -> DATA1 from FIFO B, then the host's ACK")
+        resp = [0x12, 0x01, 0x10, 0x01]
+        await self.queue_b(usb.PID_DATA1, resp, for_odd=False)
+        await host.send(usb.token_bits(usb.PID_IN, 0, 0))
+        reply = await host.receive()
+        assert reply == [usb.PID_DATA1] + resp + usb.crc16(resp), [hex(x) for x in (reply or [])]
+        await host.send(usb.handshake_bits(usb.PID_ACK))
+        reply = await host.receive(timeout_bits=30)
+        assert reply is None, reply
+        assert (await tqv.read_word_reg(REG_FIFO_ST + SHARD1)) & 1            # FIFO B empty
+
+        self.log("zero-length IN (a status stage)")
+        await self.queue_b(usb.PID_DATA1, [], for_odd=False)
+        await host.send(usb.token_bits(usb.PID_IN, 0, 0))
+        reply = await host.receive()
+        assert reply == [usb.PID_DATA1] + usb.crc16([]), [hex(x) for x in (reply or [])]
+
+        self.log("zero-length OUT (the status stage of a control read) -> ACK, its record in FIFO A")
+        await host.send(usb.token_bits(usb.PID_OUT, 0, 0))
+        await host.send(usb.data_bits(usb.PID_DATA1, []))
+        reply = await host.receive()
+        assert reply == [usb.PID_ACK], reply
+        got = await self.fifo_a(3 + 2)
+        assert got == self.token_bytes(usb.PID_OUT, 0, 0) + [usb.PID_DATA1] + usb.crc16([]), [hex(x) for x in got]
+
+        self.log("a packet still being queued is not sent: ready gates it, whatever the tag says")
+        await tqv.write_byte_reg(REG_HOST, 0x00)                              # not ready
+        await tqv.write_byte_reg(REG_COMPARE, 0xFF)                           # the tag already says "for endpoint 0"
+        for b in [usb.PID_DATA1, 0x12, 0x01]:
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+        for endp in (0, 1, 0):                                                # both parities are NAKed, not ignored
+            await host.send(usb.token_bits(usb.PID_IN, 0, endp))
+            reply = await host.receive()
+            assert reply == [usb.PID_NAK], (endp, reply)
+        for b in [0x10, 0x01] + usb.crc16([0x12, 0x01, 0x10, 0x01]):
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+        await tqv.write_byte_reg(REG_HOST, 0x01)                              # complete
+        await host.send(usb.token_bits(usb.PID_IN, 0, 0))
+        reply = await host.receive()
+        assert reply == [usb.PID_DATA1, 0x12, 0x01, 0x10, 0x01] + usb.crc16([0x12, 0x01, 0x10, 0x01]), [hex(x) for x in (reply or [])]
+        await host.send(usb.handshake_bits(usb.PID_ACK))
+        await self.clocks(int(40 * BIT))
+
+        self.log("another address: ignored")
+        await host.send(usb.token_bits(usb.PID_SETUP, 5, 0))
+        await host.send(usb.data_bits(usb.PID_DATA0, payload))
+        reply = await host.receive(timeout_bits=30)
+        assert reply is None, reply
+        await self.fifo_a(0)
+        await host.send(usb.token_bits(usb.PID_IN, 5, 0))
+        reply = await host.receive(timeout_bits=30)
+        assert reply is None, reply
+
+        self.log("SOF tokens: ignored")
+        for frame in (0x000, 0x080, 0x0FF):                                   # frame numbers that look like our address
+            field = [(frame >> i) & 1 for i in range(11)]
+            await host.send(usb.bytes_to_bits([0x80, 0xA5]) + field + usb.crc5(field))
+        await self.fifo_a(0)
+
+        self.log("address 7: SETUP, IN to endpoint 1 by tag, endpoint 2 -> NAK")
+        await self.set_address(7)
+        await host.send(usb.token_bits(usb.PID_SETUP, 7, 0))
+        await host.send(usb.data_bits(usb.PID_DATA0, payload[:4]))
+        reply = await host.receive()
+        assert reply == [usb.PID_ACK], reply
+        got = await self.fifo_a(3 + 4 + 2)
+        assert got[:2] == self.token_bytes(usb.PID_SETUP, 7, 0), [hex(x) for x in got]
+        await self.queue_b(usb.PID_DATA0, [0x55, 0xAA], for_odd=True)         # for endpoint 1
+        await host.send(usb.token_bits(usb.PID_IN, 7, 0))                     # endpoint 0 asks: not yours
+        reply = await host.receive()
+        assert reply == [usb.PID_NAK], reply
+        await host.send(usb.token_bits(usb.PID_IN, 7, 2))
+        reply = await host.receive()
+        assert reply == [usb.PID_NAK], reply
+        await host.send(usb.token_bits(usb.PID_IN, 7, 1))
+        reply = await host.receive()
+        assert reply == [usb.PID_DATA0, 0x55, 0xAA] + usb.crc16([0x55, 0xAA]), [hex(x) for x in (reply or [])]
+
+        self.log("OUT to endpoint 1 with 32 bytes, and a bad CRC gets no ACK")
+        data = list(range(32))
+        await host.send(usb.token_bits(usb.PID_OUT, 7, 1))
+        await host.send(usb.data_bits(usb.PID_DATA1, data))
+        reply = await host.receive()
+        assert reply == [usb.PID_ACK], reply
+        got = await self.fifo_a(3 + 32 + 2)
+        assert got == self.token_bytes(usb.PID_OUT, 7, 1) + [usb.PID_DATA1] + data + usb.crc16(data), [hex(x) for x in got]
+        bad = usb.data_bits(usb.PID_DATA0, data[:4])
+        bad[-1] ^= 1
+        await host.send(usb.token_bits(usb.PID_OUT, 7, 1))
+        await host.send(bad)
+        reply = await host.receive(timeout_bits=30)
+        assert reply is None, reply
+        await self.fifo_a(3 + 4 + 2)                                          # the bytes came anyway: the host checks
+
+        self.log("FIFO B as shard 1's SRAM FIFO: a 64-byte IN packet")
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX | CFG_FIFO_SRAM)
+        await tqv.write_word_reg(REG_FIFO_ST + SHARD1, 0)                     # flush
+        big = [(3 * i + 1) & 0xFF for i in range(64)]
+        await self.queue_b(usb.PID_DATA1, big, for_odd=False)
+        await host.send(usb.token_bits(usb.PID_IN, 7, 0))
+        reply = await host.receive()
+        assert reply == [usb.PID_DATA1] + big + usb.crc16(big), [hex(x) for x in (reply or [])]
+        await host.send(usb.handshake_bits(usb.PID_ACK))
+        await self.clocks(int(40 * BIT))
+        assert (await tqv.read_word_reg(REG_FIFO_ST + SHARD1)) & 1            # FIFO B empty
+
+        self.log("a bulk IN polling storm (endpoint 2 interleaved) while a 43-byte packet is queued")
+        await tqv.write_word_reg(REG_FIFO_ST + SHARD1, 0)                     # flush
+        await tqv.write_byte_reg(REG_COMPARE, 0xFF)
+        pkt = [(7 * i + 3) & 0xFF for i in range(43)]
+
+        async def queue_slowly():
+            await tqv.write_byte_reg(REG_HOST, 0x00)                          # not ready while writing
+            await tqv.write_byte_reg(REG_COMPARE, 0x00)                       # the tag set first on purpose: ready alone gates
+            for b in [usb.PID_DATA0] + pkt + usb.crc16(pkt):
+                await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+                await self.clocks(20)
+            await tqv.write_byte_reg(REG_HOST, 0x01)                          # complete: for endpoint 1
+
+        got, naks, after, setups = [], 0, 0, 0
+        turn = []
+        queued = None
+        for poll in range(600):
+            endp = 2 if poll % 7 == 3 else 1
+            await host.send(usb.token_bits(usb.PID_IN, 7, endp))
+            reply = await host.receive()
+            if reply is not None:
+                turn.append(host.turnaround)
+            await self.clocks(int(2 * BIT))
+            if poll == 5:
+                queued = cocotb.start_soon(queue_slowly())
+            if poll in (8, 11):                                               # a SETUP while the packet is being written
+                await host.send(usb.token_bits(usb.PID_SETUP, 7, 0))          # (no register access here: the
+                await host.send(usb.data_bits(usb.PID_DATA0, payload))        # writer owns the bus; FIFO A is read below)
+                r2 = await host.receive()
+                assert r2 == [usb.PID_NAK] or r2 == [usb.PID_ACK], (poll, r2)
+                assert r2 == [usb.PID_ACK], (poll, r2)
+                setups += 1
+            if reply == [usb.PID_NAK]:
+                naks += 1
+                if got:
+                    after += 1
+                    if after >= 30:
+                        break
+                continue
+            assert reply is not None, f"poll {poll} endpoint {endp}: no answer"
+            assert endp == 1, f"poll {poll}: endpoint {endp} answered {[hex(x) for x in reply]}"
+            got.append(reply)
+            await host.send(usb.handshake_bits(usb.PID_ACK))
+            await host.send(usb.token_bits(usb.PID_SETUP, 7, 0))              # the host moves on at once
+            await host.send(usb.data_bits(usb.PID_DATA0, payload))
+            r2 = await host.receive()
+            assert r2 == [usb.PID_ACK], ("SETUP right after the bulk packet", r2)
+            setups += 1
+        assert queued.done()
+        rec = await self.fifo_a(setups * (3 + 8 + 2))
+        for k in range(setups):
+            r = rec[13 * k:13 * k + 13]
+            assert r == self.token_bytes(usb.PID_SETUP, 7, 0) + [usb.PID_DATA0] + payload + usb.crc16(payload), (k, [hex(x) for x in r])
+        assert got == [[usb.PID_DATA0] + pkt + usb.crc16(pkt)], [[hex(x) for x in r] for r in got]
+        assert after >= 30, (len(got), naks, after)
+        assert (await tqv.read_word_reg(REG_FIFO_ST + SHARD1)) & 1            # FIFO B empty
+        self.log(f"  {naks} NAKs, the packet once; turnaround {min(turn)}..{max(turn)} clocks after the EOP's idle bit "
+                 f"({(min(turn) + BIT) / BIT:.1f}..{(max(turn) + BIT) / BIT:.1f} bit times from the end of SE0)")
+
+        self.log("a host 3 % slow and 3 % fast")
+        for bit in (5.15, 4.85):
+            host.bit, host.acc = bit, 0.0
+            await host.send(usb.token_bits(usb.PID_SETUP, 7, 0))
+            await host.send(usb.data_bits(usb.PID_DATA0, payload))
+            reply = await host.receive()
+            assert reply == [usb.PID_ACK], (bit, reply)
+            got = await self.fifo_a(3 + 8 + 2)
+            assert got[3:11] == payload, (bit, [hex(x) for x in got])
+        host.bit = BIT
+
+
+
+class UsbFsHostResetTest(PrismTest):
+    ''' USB full-speed host chroma, the bus reset: host_in = 10 with FIFO B
+        empty puts the chroma in RESET, whose pin_out[1] makes the NRZI
+        transmitter drive SE0 (D+ = D- = 0, OE on) for as long as the CPU
+        holds the bit; clearing it releases the bus and returns to IDLE.
+        The reset holds the receiver off, so the line going low is not
+        taken for a packet. '''
+    name = "USB full-speed host Chroma: bus reset"
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        await tqv.write_word_reg(REG_CFG3, 4 | (1 << 3) | (5 << 4) | (1 << 8) | CFG3_MRX_DDR | CFG3_NRZI_RX | CFG3_NRZI_TX)
+        await tqv.write_word_reg(REG_PRELOAD2, 4)                             # bit clock: 5 clocks
+        await tqv.write_word_reg(REG_COMM_PINS, 0x22000)                      # uo_out[2] D+, [3] D-, [4] OE
+        await tqv.write_word_reg(REG_CFG2, 0x7806500F)                        # in16 busy, in19 comm0, in28 comm1, in29 count3_cmp, in30 comm3, in31 comm2
+        await tqv.write_word_reg(REG_CONST, (0xD2 << 8) | 0x80)              # K0 sync, K1 ACK
+        await tqv.write_word_reg(REG_PRELOAD, 25)                             # 5 bit times
+        await tqv.write_byte_reg(REG_LIMIT3, 3)
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)          # FIFO B = TX
+        await bench.load_chroma(chroma_usb_fs_host, chroma_usb_fs_host_ctrlReg, chroma_usb_fs_host_pinmuxReg)
+        dut.ui_in[4].value = 1                                                # the device's pull-up: idle J
+        dut.ui_in[5].value = 0
+        await self.clocks(20)
+
+        def line():
+            uo = int(dut.uo_out.value)
+            return (uo >> 2) & 1, (uo >> 3) & 1, (uo >> 4) & 1              # D+, D-, OE
+
+        assert line()[2] == 0, f"bus driven while idle: {line()}"
+        await tqv.write_byte_reg(REG_HOST, 0x02)                              # reset: no_answer alone, FIFO B empty
+        await self.clocks(10)
+        assert line() == (0, 0, 1), f"not SE0 during the reset: {line()}"
+        dut.ui_in[4].value = 0                                                # the line follows our drive
+        await self.clocks(600)                                                # 100 bit times of SE0
+        assert line() == (0, 0, 1), f"SE0 not held: {line()}"
+        await tqv.write_byte_reg(REG_HOST, 0x00)                              # release
+        dut.ui_in[4].value = 1
+        await self.clocks(20)
+        assert line()[2] == 0, f"bus still driven after the release: {line()}"
+        st = await tqv.read_word_reg(REG_FIFO_ST)
+        assert (st >> 8) & 0x3FFF == 0 and st & 1, f"FIFO A not empty after the reset: {st:#x}"
+        self.log("SE0 held for 100 bit times on host_in[1], released on its clear, nothing received")
+
+
+class UsbFsHostTest(PrismTest):
+    ''' USB full-speed host chroma: the CPU queues a token (3 bytes) and,
+        for SETUP / OUT, the DATA packet behind it in FIFO B, sets COMPARE
+        (0 = a DATA packet follows, 1 = token only) and host_in[0]; the
+        chroma sends the packets with the inter-packet gap, waits for the
+        device with a timeout, pushes the answer into FIFO A (a handshake
+        PID, or DATA PID + payload + CRC16), ACKs good data and interrupts.
+        The device end is the usb_model peer (the bit level is symmetric):
+        it decodes what the chroma drives on uo_out[2:4] and answers on
+        ui_in[4:5] at BIT clocks per bit. '''
+    name = "USB full-speed host Chroma"
+    BIT = 5.0
+
+    @staticmethod
+    def token_bytes(pid, addr, endp):
+        bits = usb.token_bits(pid, addr, endp)
+        return [sum(bits[8 * k + i] << i for i in range(8)) for k in range(1, 4)]   # PID, {endp0, addr}, {crc5, endp[3:1]}
+
+    @staticmethod
+    def data_bytes(pid, payload):
+        return [pid] + list(payload) + usb.crc16(payload)
+
+    async def setup(self, nbit):
+        tqv, bench = self.tqv, self.bench
+        await tqv.write_word_reg(REG_CFG3, 4 | (1 << 3) | (nbit << 4) | (1 << 8) | CFG3_MRX_DDR | CFG3_NRZI_RX | CFG3_NRZI_TX)
+        await tqv.write_word_reg(REG_PRELOAD2, nbit - 1)                      # the transmitter's bit clock
+        await tqv.write_word_reg(REG_COMM_PINS, 0x22000)                      # uo_out[2] D+, [3] D-, [4] OE
+        await tqv.write_word_reg(REG_CFG2, 0x7806500F)                        # in16 busy, in19 comm0, in28 comm1, in29 count3_cmp, in30 comm3, in31 comm2
+        await tqv.write_word_reg(REG_CONST, (0xD2 << 8) | 0x80)              # K0 sync, K1 ACK
+        await tqv.write_word_reg(REG_PRELOAD, 5 * nbit)                       # one timeout / gap / turnaround period: 5 bit times
+        await tqv.write_byte_reg(REG_LIMIT3, 3)                               # token bytes; timeout periods
+        await tqv.write_word_reg(REG_CRC_POLY, 0xA001)                        # CRC-16/USB, reflected
+        await tqv.write_word_reg(REG_CRC_EXP, 0xB001)                         # its residual
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)          # FIFO B = TX (the CPU writes)
+        await bench.load_chroma(chroma_usb_fs_host, chroma_usb_fs_host_ctrlReg | CFG_FIFO_SRAM, chroma_usb_fs_host_pinmuxReg)
+        await tqv.write_byte_reg(REG_LIMIT3, 3)                               # (holds only while enabled)
+
+    async def fill(self, token, data=None):
+        ''' One transaction into FIFO B (go cleared first: the chroma starts on go with FIFO B filled) '''
+        tqv = self.tqv
+        await tqv.write_byte_reg(REG_HOST, 0x00)
+        for b in token + (data or []):
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+        await tqv.write_byte_reg(REG_COMPARE, 0x00 if data else 0x01)
+
+    async def go(self, no_answer=False):
+        await self.tqv.write_byte_reg(REG_HOST, 0x03 if no_answer else 0x01)
+
+    async def wait_irq(self, reads=60):
+        for _ in range(reads):
+            if await self.bench.irq():
+                await self.tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+                return True
+        return False
+
+    async def fifo_a(self):
+        tqv = self.tqv
+        st = await tqv.read_word_reg(REG_FIFO_ST)
+        n = (st >> 8) & 0x3FFF
+        return [await tqv.read_byte_reg(REG_FIFO) for _ in range(n)]
+
+    async def run(self):
+        tqv, bench, BIT = self.tqv, self.bench, self.BIT
+        nbit = int(BIT)
+        dev = self.start(usb.UsbHost(self.dut, BIT, fs=True))                 # the device end: idle J by its pull-up
+        await self.setup(nbit)
+        await self.clocks(8 * nbit)
+        assert dev.device_lines()[2] == 0, "bus driven while idle"
+
+        self.log("bus reset: SE0 while host_in = 10")
+        await tqv.write_byte_reg(REG_HOST, 0x02)
+        await self.clocks(10)
+        assert dev.device_lines() == (0, 0, 1), dev.device_lines()
+        await self.clocks(100 * nbit)
+        assert dev.device_lines() == (0, 0, 1), dev.device_lines()
+        await tqv.write_byte_reg(REG_HOST, 0x00)
+        await self.clocks(20)
+        assert dev.device_lines()[2] == 0
+
+        self.log("SETUP + DATA0, the device ACKs: FIFO A = ACK")
+        payload = [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x08, 0x00]            # GET_DESCRIPTOR device, 8 bytes
+        tok = self.token_bytes(usb.PID_SETUP, 0, 0)
+        dat = self.data_bytes(usb.PID_DATA0, payload)
+
+        async def device_setup():
+            t = await dev.receive(timeout_bits=400)
+            d = await dev.receive(timeout_bits=40)
+            await dev.clocks(2 * nbit)                                        # the device's turnaround
+            await dev.send(usb.handshake_bits(usb.PID_ACK))
+            return t, d
+        await self.fill(tok, dat)
+        task = cocotb.start_soon(device_setup())
+        await self.go()
+        t, d = await task
+        assert t == tok, [hex(x) for x in (t or [])]
+        assert d == dat, [hex(x) for x in (d or [])]
+        assert await self.wait_irq(), "no interrupt after the ACK"
+        got = await self.fifo_a()
+        assert got == [usb.PID_ACK], [hex(x) for x in got]
+        gap = dev.turnaround
+        self.log(f"token and data received intact; the device's ACK landed")
+
+        self.log("IN, the device answers DATA1: payload in FIFO A, the chroma ACKs")
+        desc = [0x12, 0x01, 0x10, 0x01, 0x00, 0x00, 0x00, 0x40]
+        tok = self.token_bytes(usb.PID_IN, 0, 0)
+
+        async def device_in(reply_bits, expect_ack=True):
+            t = await dev.receive(timeout_bits=400)
+            await dev.clocks(2 * nbit)
+            await dev.send(reply_bits)
+            a = await dev.receive(timeout_bits=40)
+            return t, a
+        await self.fill(tok)
+        task = cocotb.start_soon(device_in(usb.data_bits(usb.PID_DATA1, desc)))
+        await self.go()
+        t, a = await task
+        assert t == tok, [hex(x) for x in (t or [])]
+        assert a == [usb.PID_ACK], f"the chroma's ACK: {a}"
+        assert await self.wait_irq(), "no interrupt after the data"
+        got = await self.fifo_a()
+        assert got == self.data_bytes(usb.PID_DATA1, desc), [hex(x) for x in got]
+
+        self.log("IN, the device NAKs: FIFO A = NAK, no ACK from us")
+        await self.fill(tok)
+        task = cocotb.start_soon(device_in(usb.handshake_bits(usb.PID_NAK)))
+        await self.go()
+        t, a = await task
+        assert t == tok and a is None, (t, a)
+        assert await self.wait_irq(), "no interrupt after the NAK"
+        got = await self.fifo_a()
+        assert got == [usb.PID_NAK], [hex(x) for x in got]
+
+        self.log("IN, no answer: the timeout interrupt with FIFO A empty")
+        async def device_silent():
+            return await dev.receive(timeout_bits=400)
+        await self.fill(tok)
+        task = cocotb.start_soon(device_silent())
+        await self.go()
+        t = await task
+        assert t == tok
+        assert await self.wait_irq(reads=200), "no timeout interrupt"
+        got = await self.fifo_a()
+        assert got == [], [hex(x) for x in got]
+        assert await bench.curr_state() == 0, await bench.curr_state()
+
+        self.log("IN, the device's DATA has a bad CRC: reported, not ACKed")
+        bad = usb.bytes_to_bits([0x80, usb.PID_DATA1] + desc + [usb.crc16(desc)[0] ^ 0x10, usb.crc16(desc)[1]])
+        await self.fill(tok)
+        task = cocotb.start_soon(device_in(bad))
+        await self.go()
+        t, a = await task
+        assert t == tok and a is None, (t, a)
+        assert await self.wait_irq(), "no interrupt after the bad data"
+        got = await self.fifo_a()
+        assert got[0] == usb.PID_DATA1 and len(got) == 11, [hex(x) for x in got]
+        assert (await tqv.read_word_reg(REG_CRC)) & 0xFFFF != 0xB001
+
+        self.log("OUT + DATA1 (the status stage), the device ACKs")
+        tok = self.token_bytes(usb.PID_OUT, 0, 0)
+        dat = self.data_bytes(usb.PID_DATA1, [])
+        await self.fill(tok, dat)
+        task = cocotb.start_soon(device_setup())
+        await self.go()
+        t, d = await task
+        assert t == tok and d == dat, (t, d)
+        assert await self.wait_irq()
+        assert await self.fifo_a() == [usb.PID_ACK]
+
+        self.log("SOF with no answer expected: sent, no interrupt, back to IDLE")
+        bits = usb.bytes_to_bits([0x80, 0xA5]) + [(1234 >> i) & 1 for i in range(11)]
+        bits += usb.crc5(bits[16:])
+        sof = [sum(bits[8 * k + i] << i for i in range(8)) for k in range(1, 4)]
+        await self.fill(sof)
+        task = cocotb.start_soon(device_silent())
+        await self.go(no_answer=True)
+        t = await task
+        assert t == sof, [hex(x) for x in (t or [])]
+        await self.clocks(40 * nbit)
+        assert not await bench.irq(), "an interrupt after a SOF"
+        assert await bench.curr_state() == 0, await bench.curr_state()
+
+        self.log("SETUP to address 5 endpoint 1 after the SOF: the device still answers")
+        tok = self.token_bytes(usb.PID_SETUP, 5, 1)
+        dat = self.data_bytes(usb.PID_DATA0, payload)
+        await self.fill(tok, dat)
+        task = cocotb.start_soon(device_setup())
+        await self.go()
+        t, d = await task
+        assert t == tok and d == dat, (t, d)
+        assert await self.wait_irq()
+        assert await self.fifo_a() == [usb.PID_ACK]
+        self.log(f"all transactions complete at {BIT} clocks per bit (first ACK turnaround {gap} clocks)")
+
+
+class UsbFsHost4Test(UsbFsHostTest):
+    ''' The host chroma at 4 clocks per bit (48 MHz) '''
+    name = "USB full-speed host Chroma at 4 clocks per bit"
+    BIT = 4.0

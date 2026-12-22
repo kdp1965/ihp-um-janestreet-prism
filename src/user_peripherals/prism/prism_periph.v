@@ -49,6 +49,14 @@
 //                     [7:4] clocks per half bit, [8] shifter input = the recovered bit (slot code 15 = bit valid),
 //                     [9] double-edge sampling: the pin is sampled on both clock edges and [7:4] counts half
 //                     clocks per half bit (6 at 60 MHz, 5 at 50 MHz).
+//                     [30] NRZI receive (USB full speed): the recoverer decodes NRZI on the pin (D+) with the
+//                     next pin up as D- (SE0), drops the stuff bit after six 1s and shifts every bit into the
+//                     shifter itself; OUT_CRC_UPDATE then updates per shifted bit; slot code 15 = line busy
+//                     (receiving, or our transmitter on).  [31] NRZI transmit: timer 2's tick is the bit
+//                     clock, pin_out[2] high sends the shifter's bits (shifted by the hardware, the chroma
+//                     pops bytes on shift_term), its fall sends the EOP; D+ / D- / OE are COMM_PINS lanes
+//                     0-2 of the pins with pinmux code 6.  Full speed needs [9] with 5 half clocks per half
+//                     bit and PRELOAD2 = 4 at 60 MHz.
 //                     [11] 32-bit FIFO access through FIFO32 (+0x54), see there
 //                     [13:12] k: the sampler's timer action presets count1 to PRELOAD >> k instead of
 //                     loading it (with count1 counting up and wrapping at PRELOAD the terminal count is a
@@ -366,6 +374,8 @@ module tqvp_prism
     localparam       CFG3_SMP_TIMER   = 27;   //       [27] count1 clear / load on the edge
     localparam       CFG3_SMP_INV     = 28;   //       [28] flag2 swaps rising and falling
     localparam       CFG3_FIFO_REPUSH = 29;   //       [29] SRAM FIFO: a pop with cond_out[0] high re-pushes the popped byte (4b.12)
+    localparam       CFG3_NRZI_RX     = 30;   //       [30] the recoverer decodes NRZI (USB full speed) and shifts its bits itself
+    localparam       CFG3_NRZI_TX     = 31;   //       [31] NRZI transmitter on timer 2's tick, started by pin_out[2]; pin_out[1] = SE0 (bus reset)
     localparam        IN_NUM_BITS     = 5;   // PRISM input number width
     localparam [13:0] SRAM_BYTES      = 14'd4 << SRAM_AW;
     localparam        SRAM_SHARED     = (SRAM_FIFO == 1);
@@ -680,7 +690,12 @@ module tqvp_prism
             wire [31:0]               preload2;
             wire                      preload2_en;
             reg                       flag2;                     // FSM flag (OUT_LATCH + OUT_FLAG2)
-            wire                      mrx_valid, mrx_value;      // Manchester bit recoverer
+            wire                      mrx_valid, mrx_value;      // bit recoverer (Manchester, or NRZI with CFG3[30])
+            wire                      mrx_active;                // NRZI: a packet is coming in
+            wire                      nrzi_rx  = cfg3[CFG3_NRZI_RX];
+            wire                      nrzi_tx  = cfg3[CFG3_NRZI_TX];
+            wire                      rx_strobe;                 // NRZI: a recovered bit for the shifter and the CRC
+            wire                      tx_shift, tx_busy, tx_dp, tx_dm, tx_oe;   // the NRZI transmitter
             // Double-edge sampling for the recoverer (CFG3[9]): the raw pin is
             // also sampled on the falling clock edge; each sample gets its own
             // two-flop synchroniser so their order into the recoverer is fixed
@@ -706,7 +721,9 @@ module tqvp_prism
             wire                      smp_fall = ~smp_src & smp_prev;
             wire                      smp_edge = smp_en & exec & (smp_pol == 2'd0 ? smp_rise :
                                                                   smp_pol == 2'd1 ? smp_fall : (smp_rise | smp_fall));
-            wire                      event_valid = mrx_valid | smp_pending;   // slot code 15
+            wire                      event_valid = nrzi_rx ? (mrx_active | tx_busy) : (mrx_valid | smp_pending);   // slot code 15
+            assign                    rx_strobe   = nrzi_rx & mrx_valid;
+            wire                      hw_bit      = rx_strobe | tx_shift;      // NRZI: the clock a bit moves
             wire                      smp_timer   = smp_edge & cfg3[CFG3_SMP_TIMER];
             wire  [1:0]               preset_k    = cfg3[CFG3_SMP_PRESET +: 2];
             wire                      shift_in_bit = cfg3[CFG3_SHIFT_MRX]    ? mrx_value :
@@ -1017,7 +1034,7 @@ module tqvp_prism
                 .o_count1_clrload ( out_s[OUT_COUNT1_CLEAR_LOAD] | (smp_timer & (preset_k == 2'd0)) ),
                 .o_count1_preset  ( smp_timer & (preset_k != 2'd0)  ),
                 .preset_data      ( preload >> preset_k               ),
-                .o_shift          ( (out_s[OUT_SHIFT] & !stuff_event) | (smp_edge & cfg3[CFG3_SMP_SHIFT]) ),
+                .o_shift          ( (out_s[OUT_SHIFT] & !stuff_event) | (smp_edge & cfg3[CFG3_SMP_SHIFT]) | hw_bit ),
                 .o_count2_inc     ( c2_inc                             ),
                 .o_count2_dec     ( c2_dec                             ),
                 .o_count2_clear   ( c2_clr                             ),
@@ -1129,10 +1146,10 @@ module tqvp_prism
                 .rst_n        ( rst_n                            ),
                 .enable       ( prism_enable                     ),
                 .clear        ( exec & out_s[OUT_CRC_CLEAR]      ),
-                .update       ( exec & out_s[OUT_CRC_UPDATE] & !stuff_event ),
+                .update       ( exec & out_s[OUT_CRC_UPDATE] & !stuff_event & (!nrzi_rx | hw_bit) ),
                 .consume      ( exec & out_s[OUT_LOAD_CRC] & (cnt_en | !cfg0[CFG_SHIFT_WIDE]) & !stuff_event ),
                 .count_en     ( cnt_en                           ),
-                .bit_in       ( cfg0[CFG_CRC_SRC] ? shift_data : shift_in_bit ),
+                .bit_in       ( (cfg0[CFG_CRC_SRC] | tx_busy) ? shift_data : shift_in_bit ),   // NRZI: the bit on the line
                 .mode         ( cfg0[CFG_CRC_MODE +: 2]          ),
                 .reflect      ( cfg0[CFG_CRC_REFLECT]            ),
                 .init_ones    ( cfg0[CFG_CRC_INIT_ONES]          ),
@@ -1244,12 +1261,35 @@ module tqvp_prism
                 .rst_n   ( rst_n                  ),
                 .enable  ( cfg3[CFG3_MRX_EN]      ),
                 .ddr     ( mrx_ddr                ),
+                .nrzi    ( nrzi_rx                ),
+                .hold    ( tx_busy                ),
                 .line    ( mrx_ddr ? mrx_p_s[1] : in_s[cfg3[2:0]] ),
                 .line_h  ( mrx_h_s[1]             ),
+                .line2   ( in_s[{2'b00, cfg3[2:0]} + 5'd1] ),
                 .hb      ( cfg3[7:4]              ),
                 .consume ( out_s[OUT_SHIFT]       ),
                 .valid   ( mrx_valid              ),
-                .value   ( mrx_value              )
+                .value   ( mrx_value              ),
+                .active  ( mrx_active             )
+            );
+
+            // NRZI transmitter (CFG3[31]): timer 2 is its bit clock, pin_out[2]
+            // its start, the shifter's output bit its data; pin_out[1] forces
+            // SE0 (a host's bus reset)
+            prism_nrzi_tx i_ntx
+            (
+                .clk     ( clk                    ),
+                .rst_n   ( rst_n                  ),
+                .enable  ( nrzi_tx & prism_enable ),
+                .tick    ( timer2_tick            ),
+                .start   ( exec & out_s[2]        ),
+                .se0     ( exec & out_s[1]        ),
+                .data    ( shift_data             ),
+                .shift   ( tx_shift               ),
+                .dp      ( tx_dp                  ),
+                .dm      ( tx_dm                  ),
+                .oe      ( tx_oe                  ),
+                .busy    ( tx_busy                )
             );
             always @(posedge clk or negedge rst_n)
             begin
@@ -1304,7 +1344,9 @@ module tqvp_prism
             for (k = 0; k < 8; k = k + 1)
             begin : GEN_PINMUX
                 wire [2:0] sel = (k == 0) ? pinmux[23:21] : pinmux[3*(k-1)+2 : 3*(k-1)];
-                wire       shift_lane = cfg0[CFG_MSHIFT_EN] ? comm_win[comm_pins[3*k+6 : 3*k+4]] :
+                wire [7:0] usb_lanes  = {5'b00000, tx_oe, tx_dm, tx_dp};      // NRZI transmitter: lanes 0-2
+                wire       shift_lane = nrzi_tx               ? usb_lanes[comm_pins[3*k+6 : 3*k+4]] :
+                                        cfg0[CFG_MSHIFT_EN]   ? comm_win[comm_pins[3*k+6 : 3*k+4]] :
                                         (stuff_en & stuff_tx) ? tx_bit : shift_data;
                 assign pin_src_v[8*s+k]   = sel == 3'd0 ? pin_out[0] :
                                             sel == 3'd1 ? pin_out[1] :
