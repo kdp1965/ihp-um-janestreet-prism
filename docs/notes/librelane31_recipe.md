@@ -67,13 +67,22 @@ saved state at any time.
   slow corner, is a trap: the resizers then did almost no setup repair and
   the typical corner ended at -4.9 ns (t31_60c).
 
+- The draw screen (scr60, the USB full-speed RTL): the same recipe draws
+  a different placement for every value of the register-file screen (54,
+  58, 60; 57 and 59 repeat their neighbours), and the draws that never
+  closed all had nets whose global-routing guides crossed the SRAM
+  routing walls (the placer straddled SRAM 1).  Counting those nets after
+  `Project.RerouteAndRepairGuides` (scratch `straddle.py`, 40 minutes into
+  a run) screens a draw: every run that closed counted 0.  scr60 closed
+  at the register-file screen 60 after a one-violation plateau of 1.5 h.
+
 ## Numbers
 
-| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) | 3.1, 60 MHz RTL (t31_60a) |
-|---|---|---|---|
-| global-routing overflow | 28365 | 12402 | 11048 |
-| router closed at iteration | 34 / 14 / 7 | 49 / 13 | 52 / 61 / 67 |
-| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % | 72094 / 73.52 % |
-| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 | +0.766 / +1.207 / -6.426 |
-| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 | +0.004 / +0.173 |
-| DRC, LVS, antenna | 0 | 0 | 0 |
+| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) | 3.1, 60 MHz RTL (t31_60a) | 3.1, USB FS RTL (scr60) |
+|---|---|---|---|---|
+| global-routing overflow | 28365 | 12402 | 11048 | 11473 |
+| router closed at iteration | 34 / 14 / 7 | 49 / 13 | 52 / 61 / 67 | 58 / 36 |
+| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % | 72094 / 73.52 % | 72457 / 74.32 % |
+| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 | +0.766 / +1.207 / -6.426 | +0.579 / +1.096 / -6.057 |
+| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 | +0.004 / +0.173 | +0.062 / +0.228 |
+| DRC, LVS, antenna | 0 | 0 | 0 | 0 |

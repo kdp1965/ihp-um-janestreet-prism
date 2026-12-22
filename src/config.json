@@ -326,7 +326,8 @@
   "GRT_LAYER_ADJUSTMENTS": [0.25, 0.45, 0.25, 0.1, 0.25],
   "//col": "+ a 56 % density screen over the register-file column x 950-1350 y 100-600 (util 0.64, 38k pins; 8711 of 13044 DRT violations of strips_abc at it. 5 were Metal2 shorts there): spread it into the 0.55 column on its left",
   "//cand4": "the 3.1 route that closed, runs/t31_cand4 (2026-12-17; the exact recipe is src/config_merged_t31_cand4.json): top-left 75 %, the SRAM channel 85 %, the right strip 70 % (at 85 % the CFGMEM read muxes piled into the column's mouth at x 1350-1360, y 540-590), the register-file column 56 %, and 60 % over the SRAM channel's mouth (x 420-537, y 192-345: util 0.876 and the frozen knot of the route without it); DRT 0 at iteration 49 and 13 after antenna repair, signoff clean, GL regression 0 failures, typ setup +0.635 ns",
-  "DENSITY_SCREENS": ["0 531.5 420 720 75", "0 192.5 420 342.8 85", "1346 3.78 2000 720 70", "950 100 1350 600 56", "420 192 537 345 60"],
+  "//scr60": "the usb-fs route that closed, runs/scr60 (2026-12-22; the exact recipe is src/config_merged_usbfs_scr60.json): the register-file screen at 60 % is the draw lever (54 / 58 / 60 give different placements, 57 and 59 the same as their neighbours); a draw is screened after guide repair by counting the nets whose guides cross an SRAM routing wall (0 for every run that closed)",
+  "DENSITY_SCREENS": ["0 531.5 420 720 75", "0 192.5 420 342.8 85", "1346 3.78 2000 720 70", "950 100 1350 600 60", "420 192 537 345 60"],
   "//TIMING_VIOLATION_CORNERS": "the 3.1 PDK config checks every corner ('*'); the 3.0.2 PDK checked '*typ*' only; the slow corner has always been negative on this design",
   "TIMING_VIOLATION_CORNERS": ["*typ*"]
 }
