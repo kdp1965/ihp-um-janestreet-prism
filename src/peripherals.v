@@ -337,8 +337,19 @@ module tinyQV_peripherals (
     // its spot above that SRAM), so the loop over the two LEFT pairs is
     // unrolled.  The escaped instance names are the ones the loop generated,
     // so the macro placement and PDN hooks in src/config.json still apply.
+    // With CFGMEM_LATCH defined every macro is the RTL latch module
+    // cfgmem_latch16 instead, for the flow to free-place (refp experiment).
+`ifdef CFGMEM_LATCH
+ `define CFGMEM_R  cfgmem_latch16
+ `define CFGMEM_L  cfgmem_latch16
+ `define CFGMEM_LS cfgmem_latch16
+`else
+ `define CFGMEM_R  CFGMEM_IHP16
+ `define CFGMEM_L  CFGMEM_IHP_LEFT16
+ `define CFGMEM_LS CFGMEM_IHP_LEFT16_SRAM
+`endif
     (* keep = "true" *)
-    CFGMEM_IHP_LEFT16 \CFGMEMS_LEFT[0].cfgmem_lo
+    `CFGMEM_L \CFGMEMS_LEFT[0].cfgmem_lo
     (
         .WE0  ( cfgmem_we_lo[0]         ),
         .EN0  ( 1'b1                    ),
@@ -350,7 +361,7 @@ module tinyQV_peripherals (
     );
 
     (* keep = "true" *)
-    CFGMEM_IHP_LEFT16 \CFGMEMS_LEFT[0].cfgmem_hi
+    `CFGMEM_L \CFGMEMS_LEFT[0].cfgmem_hi
     (
         .WE0  ( cfgmem_we_hi[0]         ),
         .EN0  ( 1'b1                    ),
@@ -362,7 +373,7 @@ module tinyQV_peripherals (
     );
 
     (* keep = "true" *)
-    CFGMEM_IHP_LEFT16_SRAM \CFGMEMS_LEFT[1].cfgmem_lo
+    `CFGMEM_LS \CFGMEMS_LEFT[1].cfgmem_lo
     (
         .WE0  ( cfgmem_we_lo[1]          ),
         .EN0  ( 1'b1                     ),
@@ -374,7 +385,7 @@ module tinyQV_peripherals (
     );
 
     (* keep = "true" *)
-    CFGMEM_IHP_LEFT16 \CFGMEMS_LEFT[1].cfgmem_hi
+    `CFGMEM_L \CFGMEMS_LEFT[1].cfgmem_hi
     (
         .WE0  ( cfgmem_we_hi[1]          ),
         .EN0  ( 1'b1                     ),
@@ -388,7 +399,7 @@ module tinyQV_peripherals (
     generate
         for (i = CFGMEM_COUNT/2; i < CFGMEM_COUNT; i = i + 1) begin : CFGMEMS
             (* keep = "true" *)
-            CFGMEM_IHP16 cfgmem_lo
+            `CFGMEM_R cfgmem_lo
             (
                 .WE0  ( cfgmem_we_lo[i]                     ),
                 .EN0  ( 1'b1                                ),
@@ -400,7 +411,7 @@ module tinyQV_peripherals (
             );
             
             (* keep = "true" *)
-            CFGMEM_IHP16 cfgmem_hi
+            `CFGMEM_R cfgmem_hi
             (
                 .WE0  ( cfgmem_we_hi[i]                     ),
                 .EN0  ( 1'b1                                ),

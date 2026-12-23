@@ -93,6 +93,7 @@ class MouthKeepouts(OdbpyStep):
         Variable("MOUTH_KEEPOUT_MAX_DENSITY", Decimal, "Cell density cap of the soft blockage; 0 makes it a hard blockage.", default=Decimal("0.25")),
         Variable("MOUTH_KEEPOUT_MACRO_PREFIX", str, "Master-name prefix of the macros forming the columns.", default="CFGMEM"),
         Variable("MOUTH_KEEPOUT_INWARD", Decimal, "Extension of the keep-out inward from the column edge, over the gap between the two macros.", units="µm", default=0),
+        Variable("KEEPOUT_BOXES", Optional[List[str]], "Extra hard placement keep-outs, each 'x0 y0 x1 y1' in um, created with the mouth keep-outs (and dropped with them by Project.DropKeepouts); independent of MOUTH_KEEPOUT_WIDTH.", default=None),
     ]
 
     def get_script_path(self):
@@ -105,7 +106,7 @@ class MouthKeepouts(OdbpyStep):
             "--margin", str(self.config["MOUTH_KEEPOUT_MARGIN"]),
             "--max-density", str(self.config["MOUTH_KEEPOUT_MAX_DENSITY"]),
             "--inward", str(self.config["MOUTH_KEEPOUT_INWARD"]),
-        ]
+        ] + [a for box in (self.config["KEEPOUT_BOXES"] or []) for a in ("--box", *box.split())]
 
 
 @Step.factory.register()

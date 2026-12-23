@@ -42,12 +42,19 @@ from reader import click_odb
 @click.option("--margin", default=20.0, type=float, help="Extension of the keep-out into each macro's height (um)")
 @click.option("--max-density", default=0.25, type=float, help="Soft blockage density cap (0 = hard blockage)")
 @click.option("--inward", default=0.0, type=float, help="Extension of the keep-out inward from the column edge, over the gap between the macros (um)")
+@click.option("--box", "boxes", nargs=4, type=float, multiple=True, help="An extra hard keep-out x0 y0 x1 y1 (um); repeatable, independent of --width")
 @click_odb
-def main(reader, macro_prefix, width, margin, max_density, inward):
+def main(reader, macro_prefix, width, margin, max_density, inward, boxes):
     block = reader.block
     u = block.getDbUnitsPerMicron()
     core = block.getCoreArea()
     centre_x = (core.xMin() + core.xMax()) / 2
+
+    for x0, y0, x1, y1 in boxes:
+        bx0, by0 = max(int(x0 * u), core.xMin()), max(int(y0 * u), core.yMin())
+        bx1, by1 = min(int(x1 * u), core.xMax()), min(int(y1 * u), core.yMax())
+        odb.dbBlockage.create(block, bx0, by0, bx1, by1)
+        print(f"hard keep-out box: x {bx0 / u:.2f}-{bx1 / u:.2f}  y {by0 / u:.2f}-{by1 / u:.2f}")
 
     macros = [
         inst for inst in block.getInsts()
