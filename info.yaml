@@ -39,6 +39,7 @@ project:
     - "user_peripherals/prism/prism_latch_sit.v"
     - "user_peripherals/prism/prism_latch_reg.v"
     - "user_peripherals/cfgmem/cfgmem_periph.v"
+    - "user_peripherals/cfgmem/cfgmem_latch16.v"
     - "user_peripherals/gamepad/gamepad_periph.v"
     - "tinyQV/cpu/tinyqv.v"
     - "tinyQV/cpu/alu.v"

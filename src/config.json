@@ -48,7 +48,6 @@
   "RIGHT_MARGIN_MULT": 6,
   "FP_SIZING": "absolute",
   "GRT_ALLOW_CONGESTION": 1,
-
   "//": "A DRC report every 4 detailed-routing iterations, so tools/drt_status.py can show where a stalled route is stuck (and make harden-stop can end it)",
   "DRT_SAVE_DRC_REPORT_ITERS": 4,
   "FP_IO_HLENGTH": 2,
@@ -60,12 +59,12 @@
   "//": "pdn_cfg.tcl is LibreLane's PDN config without the per-macro grid, which has no shapes with this single-layer PDN and makes an unpatched pdngen fail (PDN-0233); the macros get their power from Project.ExtendPowerStripes",
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "//": "Placement keep-outs (soft, density cap) in the rows outside each CFGMEM column's tile-facing edge at the pair gaps: every stalled route died there (see docs 4z.6)",
-  "//stripes": "Project.ExtendPowerStripes: the SRAMs get the tile grid's stripes moved onto their own supply columns plus complete pairs per region, and (EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER) a VPWR/VGND pair on every other pair position of each bit-cell array, with the band's outer pairs from the grid moves; no SRAM column stripe lands within 0.5 um of a macro's Metal4 signal pin, and one crossing an SRAM-aligned macro (CFGMEMS_LEFT[1].cfgmem_lo as CFGMEM_IHP_LEFT16_SRAM, see //swap) lands on one of its rails.  Result per SRAM: array L 8 pairs, band 2, array R 7, all 24 stripes across that macro on its rails (the plain LEFT16 there got 4 of its 15 rails fed).  CFGMEMS_LEFT[1].cfgmem_lo sits at the top left by the tile pins (the band layout, x 132.47).  runs/sram16 (2026-09-26) signed off with exactly this config.",
+  "//stripes": "Project.ExtendPowerStripes: the SRAMs get the tile grid's stripes moved onto their own supply columns plus complete pairs per region, and (EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER) a VPWR/VGND pair on every other pair position of each bit-cell array, with the band's outer pairs from the grid moves; no SRAM column stripe lands within 0.5 um of a macro's Metal4 signal pin, and one crossing an SRAM-aligned macro (CFGMEMS_LEFT[1].cfgmem_lo as CFGMEM_IHP_LEFT16_SRAM, see //swap) lands on one of its rails.  Result per SRAM: array L 8 pairs, band 2, array R 7, all 24 stripes across that macro on its rails (the plain LEFT16 there got 4 of its 15 rails fed).  CFGMEMS_LEFT[1].cfgmem_lo sits at the top left by the tile pins (the band layout, x 132.47).  runs/sram16 (2026-09-26) signed off with exactly this config.  Since //latch there is no CFGMEM macro: the SRAM stripes alone.",
   "EXTEND_STRIPES_SRAM_ALL_COLUMNS": false,
   "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
   "EXTEND_STRIPES_PIN_FACE_MARGIN": 0,
   "//keepout_width": "40 um (runs/spw, 2026-09-29: the SpaceWire link RTL, the same recipe; GPL 1.285 with no inflation, GRT 12776, detailed routing to 0 at pass 53 after a stall at 2 Metal2 spacing violations against the clock tree; typ setup +0.526).  40 um (runs/can_ko40, 2026-09-28): the CAN tree at 60 um placed with +13.9 % inflation (runs/can, stopped) and at 40 um with +3.9 %, which routed clean in 16 passes.  Before that 60 um was the good draw for txring2 (40 / 30 um placed at ~28 %).  One draw each: placement changes wholesale with any netlist change.",
-  "MOUTH_KEEPOUT_WIDTH": 40,
+  "MOUTH_KEEPOUT_WIDTH": 0,
   "MOUTH_KEEPOUT_MARGIN": 20,
   "MOUTH_KEEPOUT_MAX_DENSITY": 0.25,
   "MOUTH_KEEPOUT_INWARD": 0,
@@ -75,236 +74,52 @@
   "FP_MACRO_VERTICAL_HALO": 0.48,
   "DIODE_CELL": "sg13cmos5l_antennanp/A",
   "ERROR_ON_PDN_VIOLATIONS": 0,
-  "//swap": "CFGMEMS_LEFT[1].cfgmem_lo is CFGMEM_IHP_LEFT16_SRAM in the RTL (src/peripherals.v writes the left column out; model src/user_peripherals/cfgmem/cfgmem_left_sram.v): the LEFT16 netlist and pins built with its Metal4 rails on SRAM[1]'s supply columns for this spot (DFFRAM make left_cmos5l_sram), so the SRAM stripes run through it on its rails.  runs/rtl16 (2026-09-26) signed off with exactly this.  Project.SwapMacroCells stays in the flow for post-synthesis swaps (MACRO_CELL_SWAPS, unset); branch dma keeps the swap variant (runs/sram16).",
-  "EXTRA_VERILOG_MODELS": [
-    "src/user_peripherals/cfgmem/cfgmem.v",
-    "src/user_peripherals/cfgmem/cfgmem_left.v",
-    "src/user_peripherals/cfgmem/cfgmem_left_sram.v"
-  ],
+  "//swap": "(macro era, before //latch) CFGMEMS_LEFT[1].cfgmem_lo is CFGMEM_IHP_LEFT16_SRAM in the RTL (src/peripherals.v writes the left column out; model src/user_peripherals/cfgmem/cfgmem_left_sram.v): the LEFT16 netlist and pins built with its Metal4 rails on SRAM[1]'s supply columns for this spot (DFFRAM make left_cmos5l_sram), so the SRAM stripes run through it on its rails.  runs/rtl16 (2026-09-26) signed off with exactly this.  Project.SwapMacroCells stays in the flow for post-synthesis swaps (MACRO_CELL_SWAPS, unset); branch dma keeps the swap variant (runs/sram16).",
+  "EXTRA_VERILOG_MODELS": [],
   "MACROS": {
-    "CFGMEM_IHP_LEFT16": {
-      "instances": {
-        "i_peripherals.CFGMEMS_LEFT[0].cfgmem_lo": {
-          "location": [
-            537.11,
-            3.78
-          ],
-          "orientation": "FS"
-        },
-        "i_peripherals.CFGMEMS_LEFT[0].cfgmem_hi": {
-          "location": [
-            537.11,
-            257.04
-          ],
-          "orientation": "N"
-        },
-        "i_peripherals.CFGMEMS_LEFT[1].cfgmem_hi": {
-          "location": [
-            537.11,
-            619.92
-          ],
-          "orientation": "N"
-        }
-      },
-      "gds": [
-        "macros/CFGMEM_IHP_LEFT16/CFGMEM_IHP_LEFT16.gds"
-      ],
-      "lef": [
-        "macros/CFGMEM_IHP_LEFT16/CFGMEM_IHP_LEFT16.lef"
-      ],
-      "nl": [
-        "macros/CFGMEM_IHP_LEFT16/CFGMEM_IHP_LEFT16.nl.v"
-      ],
-      "spef": {
-        "nom_*": [
-          "macros/CFGMEM_IHP_LEFT16/spef/CFGMEM_IHP_LEFT16.nom.spef"
-        ]
-      },
-      "lib": {
-        "nom_typ_1p20V_25C": [
-          "macros/CFGMEM_IHP_LEFT16/lib/CFGMEM_IHP_LEFT16__nom_typ_1p20V_25C.lib"
-        ],
-        "nom_fast_1p32V_m40C": [
-          "macros/CFGMEM_IHP_LEFT16/lib/CFGMEM_IHP_LEFT16__nom_fast_1p32V_m40C.lib"
-        ],
-        "nom_slow_1p08V_125C": [
-          "macros/CFGMEM_IHP_LEFT16/lib/CFGMEM_IHP_LEFT16__nom_slow_1p08V_125C.lib"
-        ]
-      }
-    },
-    "CFGMEM_IHP_LEFT16_SRAM": {
-      "instances": {
-        "i_peripherals.CFGMEMS_LEFT[1].cfgmem_lo": {
-          "location": [
-            132.47,
-            619.92
-          ],
-          "orientation": "N"
-        }
-      },
-      "gds": [
-        "macros/CFGMEM_IHP_LEFT16_SRAM/CFGMEM_IHP_LEFT16_SRAM.gds"
-      ],
-      "lef": [
-        "macros/CFGMEM_IHP_LEFT16_SRAM/CFGMEM_IHP_LEFT16_SRAM.lef"
-      ],
-      "nl": [
-        "macros/CFGMEM_IHP_LEFT16_SRAM/CFGMEM_IHP_LEFT16_SRAM.nl.v"
-      ],
-      "spef": {
-        "nom_*": [
-          "macros/CFGMEM_IHP_LEFT16_SRAM/spef/CFGMEM_IHP_LEFT16_SRAM.nom.spef"
-        ]
-      },
-      "lib": {
-        "nom_typ_1p20V_25C": [
-          "macros/CFGMEM_IHP_LEFT16_SRAM/lib/CFGMEM_IHP_LEFT16_SRAM__nom_typ_1p20V_25C.lib"
-        ],
-        "nom_fast_1p32V_m40C": [
-          "macros/CFGMEM_IHP_LEFT16_SRAM/lib/CFGMEM_IHP_LEFT16_SRAM__nom_fast_1p32V_m40C.lib"
-        ],
-        "nom_slow_1p08V_125C": [
-          "macros/CFGMEM_IHP_LEFT16_SRAM/lib/CFGMEM_IHP_LEFT16_SRAM__nom_slow_1p08V_125C.lib"
-        ]
-      }
-    },
-    "CFGMEM_IHP16": {
-      "instances": {
-        "i_peripherals.CFGMEMS[2].cfgmem_lo": {
-          "location": [
-            1346.39,
-            3.78
-          ],
-          "orientation": "FS"
-        },
-        "i_peripherals.CFGMEMS[2].cfgmem_hi": {
-          "location": [
-            1346.39,
-            257.04
-          ],
-          "orientation": "N"
-        },
-        "i_peripherals.CFGMEMS[3].cfgmem_lo": {
-          "location": [
-            1346.39,
-            366.66
-          ],
-          "orientation": "FS"
-        },
-        "i_peripherals.CFGMEMS[3].cfgmem_hi": {
-          "location": [
-            1346.39,
-            619.92
-          ],
-          "orientation": "N"
-        }
-      },
-      "gds": [
-        "macros/CFGMEM_IHP16/CFGMEM_IHP16.gds"
-      ],
-      "lef": [
-        "macros/CFGMEM_IHP16/CFGMEM_IHP16.lef"
-      ],
-      "nl": [
-        "macros/CFGMEM_IHP16/CFGMEM_IHP16.nl.v"
-      ],
-      "spef": {
-        "nom_*": [
-          "macros/CFGMEM_IHP16/spef/CFGMEM_IHP16.nom.spef"
-        ]
-      },
-      "lib": {
-        "nom_typ_1p20V_25C": [
-          "macros/CFGMEM_IHP16/lib/CFGMEM_IHP16__nom_typ_1p20V_25C.lib"
-        ],
-        "nom_fast_1p32V_m40C": [
-          "macros/CFGMEM_IHP16/lib/CFGMEM_IHP16__nom_fast_1p32V_m40C.lib"
-        ],
-        "nom_slow_1p08V_125C": [
-          "macros/CFGMEM_IHP16/lib/CFGMEM_IHP16__nom_slow_1p08V_125C.lib"
-        ]
-      }
-    },
     "RM_IHPSG13_1P_512x32_c2_bm_bist": {
-      "gds": [
-        "pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_512x32_c2_bm_bist.gds"
-      ],
-      "lef": [
-        "pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_512x32_c2_bm_bist.lef"
-      ],
+      "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_512x32_c2_bm_bist.gds"],
+      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_512x32_c2_bm_bist.lef"],
       "nl": [],
       "spef": {},
-      "spice": [
-        "pdk_dir::libs.ref/sg13cmos5l_sram/cdl/RM_IHPSG13_1P_512x32_c2_bm_bist.cdl"
-      ],
+      "spice": ["pdk_dir::libs.ref/sg13cmos5l_sram/cdl/RM_IHPSG13_1P_512x32_c2_bm_bist.cdl"],
       "lib": {
-        "nom_typ_1p20V_25C": [
-          "pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x32_c2_bm_bist_typ_1p20V_25C.lib"
-        ],
-        "nom_fast_1p32V_m40C": [
-          "pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x32_c2_bm_bist_fast_1p32V_m55C.lib"
-        ],
-        "nom_slow_1p08V_125C": [
-          "pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x32_c2_bm_bist_slow_1p08V_125C.lib"
-        ]
+        "nom_typ_1p20V_25C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x32_c2_bm_bist_typ_1p20V_25C.lib"],
+        "nom_fast_1p32V_m40C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x32_c2_bm_bist_fast_1p32V_m55C.lib"],
+        "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_512x32_c2_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
         "i_peripherals.i_prism.SRAM[0].M512.i_sram": {
-          "location": [
-            3.36,
-            3.78
-          ],
+          "location": [3.36, 3.78],
           "orientation": "FS"
         },
         "i_peripherals.i_prism.SRAM[1].M512.i_sram": {
-          "location": [
-            3.36,
-            340.2
-          ],
+          "location": [3.36, 491.4],
           "orientation": "N"
         }
       }
     }
   },
-  "PDN_MACRO_CONNECTIONS": [
-    "i_peripherals\\.CFGMEMS_LEFT\\\\?\\[0\\\\?\\]\\.cfgmem_lo VPWR VGND VPWR VGND",
-    "i_peripherals\\.CFGMEMS_LEFT\\\\?\\[0\\\\?\\]\\.cfgmem_hi VPWR VGND VPWR VGND",
-    "i_peripherals\\.CFGMEMS_LEFT\\\\?\\[1\\\\?\\]\\.cfgmem_lo VPWR VGND VPWR VGND",
-    "i_peripherals\\.CFGMEMS_LEFT\\\\?\\[1\\\\?\\]\\.cfgmem_hi VPWR VGND VPWR VGND",
-    "i_peripherals\\.CFGMEMS\\\\?\\[2\\\\?\\]\\.cfgmem_lo VPWR VGND VPWR VGND",
-    "i_peripherals\\.CFGMEMS\\\\?\\[2\\\\?\\]\\.cfgmem_hi VPWR VGND VPWR VGND",
-    "i_peripherals\\.CFGMEMS\\\\?\\[3\\\\?\\]\\.cfgmem_lo VPWR VGND VPWR VGND",
-    "i_peripherals\\.CFGMEMS\\\\?\\[3\\\\?\\]\\.cfgmem_hi VPWR VGND VPWR VGND",
-    "i_peripherals\\.i_prism\\.SRAM\\\\?\\[0\\\\?\\]\\.M512\\.i_sram VPWR VGND VDD! VSS!",
-    "i_peripherals\\.i_prism\\.SRAM\\\\?\\[0\\\\?\\]\\.M512\\.i_sram VPWR VGND VDDARRAY! VSS!",
-    "i_peripherals\\.i_prism\\.SRAM\\\\?\\[1\\\\?\\]\\.M512\\.i_sram VPWR VGND VDD! VSS!",
-    "i_peripherals\\.i_prism\\.SRAM\\\\?\\[1\\\\?\\]\\.M512\\.i_sram VPWR VGND VDDARRAY! VSS!"
-  ],
+  "PDN_MACRO_CONNECTIONS": ["i_peripherals\\.i_prism\\.SRAM\\\\?\\[0\\\\?\\]\\.M512\\.i_sram VPWR VGND VDD! VSS!", "i_peripherals\\.i_prism\\.SRAM\\\\?\\[0\\\\?\\]\\.M512\\.i_sram VPWR VGND VDDARRAY! VSS!", "i_peripherals\\.i_prism\\.SRAM\\\\?\\[1\\\\?\\]\\.M512\\.i_sram VPWR VGND VDD! VSS!", "i_peripherals\\.i_prism\\.SRAM\\\\?\\[1\\\\?\\]\\.M512\\.i_sram VPWR VGND VDDARRAY! VSS!"],
   "MAX_TRANSITION_CONSTRAINT": 0.75,
   "MAX_FANOUT_CONSTRAINT": 8,
-  "PNR_CORNERS": [
-    "nom_typ_1p20V_25C",
-    "nom_slow_1p08V_125C"
-  ],
-  "VERILOG_DEFINES": [
-    "PRISM_SRAM_AW=9",
-    "PRISM_SRAM_FIFO=2"
-  ],
+  "PNR_CORNERS": ["nom_typ_1p20V_25C", "nom_slow_1p08V_125C"],
+  "VERILOG_DEFINES": ["PRISM_SRAM_AW=9", "PRISM_SRAM_FIFO=2", "CFGMEM_LATCH"],
   "FP_PDN_VSPACING": 3.52,
   "FP_PDN_VOFFSET": 6.15,
   "RUN_MAGIC_DRC": 0,
   "KLAYOUT_DRC_RUNSET": "pdk_dir::libs.tech/klayout/tech/drc/ihp-sg13cmos5l.drc",
-  "//layout": "Two columns on the 44.96 um grid (regenerated CFGMEM rails at 11.44/17.06 + 44.96k, tile VOFFSET 6.15 so the SRAM flush left at 3.36 has its columns on the stripes): LEFT16 at -2.41 + 44.96*12 = 537.11 (117 um corridor to the SRAM; 31 um failed, 81 um routed), IHP16 at -2.41 + 44.96*30 = 1346.39 (channel 478 um). Magic DRC off (no notion of the SRAM bit cells), KLayout deck on, 2 um halo for NW.b at the SRAM edge.",
+  "//layout": "(macro era, before //latch) Two columns on the 44.96 um grid (regenerated CFGMEM rails at 11.44/17.06 + 44.96k, tile VOFFSET 6.15 so the SRAM flush left at 3.36 has its columns on the stripes): LEFT16 at -2.41 + 44.96*12 = 537.11 (117 um corridor to the SRAM; 31 um failed, 81 um routed), IHP16 at -2.41 + 44.96*30 = 1346.39 (channel 478 um). Magic DRC off (no notion of the SRAM bit cells), KLayout deck on, 2 um halo for NW.b at the SRAM edge.",
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
   "//illegal_overlap": "Magic extracts the SRAM from its LEF abstract, whose Metal4 OBS includes a keep-out bar at the VDD!/VDDARRAY! column break (LEF y 39-45); the GDS has no metal there, so a VPWR stripe across it only bridges the two supply pins the PDN ties together anyway. 22 such spots, all on VDD columns; KLayout DRC (precheck deck) and LVS are clean, so this check is waived.",
-  "//srams": "Two 512x32 SRAM FIFOs (one per shard, 2 KB each: Ethernet RX and TX) stacked flush left with their pin faces toward each other: SRAM[0] FS at y 3.78 (pins on top at 195.12), SRAM[1] N at y 294.84 (pins at its bottom); the 99.7 um gap holds both wrappers. All 1P x32 macros share the 416.64 um width and the same power-column x positions, so the stripes on the columns serve both.",
+  "//srams": "Two 512x32 SRAM FIFOs (one per shard, 2 KB each: Ethernet RX and TX) stacked flush left with their pin faces toward each other: SRAM[0] FS at y 3.78 (pins on top at 195.12), SRAM[1] N at y 294.84 (pins at its bottom); the 99.7 um gap holds both wrappers (SRAM[1] at y 491.4 since //latch4). All 1P x32 macros share the 416.64 um width and the same power-column x positions, so the stripes on the columns serve both.",
   "ROUTING_OBSTRUCTIONS": [
     "Metal2 3.36 3.78 420.0 192.5",
-    "Metal2 3.36 342.8 420.0 531.54",
+    "Metal2 3.36 494.00 420.0 682.74",
     "Metal3 3.36 3.78 420.0 192.5",
-    "Metal3 3.36 342.8 420.0 531.54",
+    "Metal3 3.36 494.00 420.0 682.74",
     "Metal4 3.36 3.78 420.0 192.5",
-    "Metal4 3.36 342.8 420.0 531.54",
+    "Metal4 3.36 494.00 420.0 682.74",
     ["Metal2", 1634.9, 464.0, 1670.9, 511.4],
     ["Metal3", 1634.9, 464.0, 1670.9, 511.4],
     ["Metal4", 1634.9, 464.0, 1670.9, 511.4]
@@ -313,7 +128,7 @@
   "DIODE_PADDING": 2,
   "DPL_CELL_PADDING": 2,
   "//": "DPL_CELL_PADDING 2 pads only the antenna diodes: every other cell class is excluded (padding all cells made the left-column pin-row strip worse in run 21, 633 -> 1000+ violations in its hottest bin)",
-  "CELL_PAD_EXCLUDE": ["CFGMEM*", "RM*", "sg13cmos5l_a2*", "sg13cmos5l_and*", "sg13cmos5l_buf*", "sg13cmos5l_decap*", "sg13cmos5l_dfrbp*", "sg13cmos5l_dlhq*", "sg13cmos5l_dlhr*", "sg13cmos5l_dllr*", "sg13cmos5l_dlygate*", "sg13cmos5l_ebufn*", "sg13cmos5l_einvn*", "sg13cmos5l_fill*", "sg13cmos5l_inv*", "sg13cmos5l_lgcp*", "sg13cmos5l_mux*", "sg13cmos5l_nand*", "sg13cmos5l_nor*", "sg13cmos5l_o*", "sg13cmos5l_sdfbbp*", "sg13cmos5l_sdfrbp*", "sg13cmos5l_sighold*", "sg13cmos5l_slgcp*", "sg13cmos5l_tiehi*", "sg13cmos5l_tielo*", "sg13cmos5l_xnor*", "sg13cmos5l_xor*"],
+  "CELL_PAD_EXCLUDE": ["RM*", "sg13cmos5l_a2*", "sg13cmos5l_and*", "sg13cmos5l_buf*", "sg13cmos5l_decap*", "sg13cmos5l_dfrbp*", "sg13cmos5l_dlhq*", "sg13cmos5l_dlhr*", "sg13cmos5l_dllr*", "sg13cmos5l_dlygate*", "sg13cmos5l_ebufn*", "sg13cmos5l_einvn*", "sg13cmos5l_fill*", "sg13cmos5l_inv*", "sg13cmos5l_lgcp*", "sg13cmos5l_mux*", "sg13cmos5l_nand*", "sg13cmos5l_nor*", "sg13cmos5l_o*", "sg13cmos5l_sdfbbp*", "sg13cmos5l_sdfrbp*", "sg13cmos5l_sighold*", "sg13cmos5l_slgcp*", "sg13cmos5l_tiehi*", "sg13cmos5l_tielo*", "sg13cmos5l_xnor*", "sg13cmos5l_xor*"],
   "//art": "Calvin on Metal4 in the upper-right corner (docs/chip_art.md): the picture's merge into the LEF/GDS (Project.ChipArt), the rows cut under it (Project.ArtKeepout) and a Metal2-4 routing obstruction over it",
   "CHIP_ART_JSON": "dir::../macros/CALVIN_UP/art.json",
   "CHIP_ART_CUT_ROWS": true,
@@ -327,7 +142,12 @@
   "//col": "+ a 56 % density screen over the register-file column x 950-1350 y 100-600 (util 0.64, 38k pins; 8711 of 13044 DRT violations of strips_abc at it. 5 were Metal2 shorts there): spread it into the 0.55 column on its left",
   "//cand4": "the 3.1 route that closed, runs/t31_cand4 (2026-12-17; the exact recipe is src/config_merged_t31_cand4.json): top-left 75 %, the SRAM channel 85 %, the right strip 70 % (at 85 % the CFGMEM read muxes piled into the column's mouth at x 1350-1360, y 540-590), the register-file column 56 %, and 60 % over the SRAM channel's mouth (x 420-537, y 192-345: util 0.876 and the frozen knot of the route without it); DRT 0 at iteration 49 and 13 after antenna repair, signoff clean, GL regression 0 failures, typ setup +0.635 ns",
   "//scr60": "the usb-fs route that closed, runs/scr60 (2026-12-22; the exact recipe is src/config_merged_usbfs_scr60.json): the register-file screen at 60 % is the draw lever (54 / 58 / 60 give different placements, 57 and 59 the same as their neighbours); a draw is screened after guide repair by counting the nets whose guides cross an SRAM routing wall (0 for every run that closed)",
-  "DENSITY_SCREENS": ["0 531.5 420 720 75", "0 192.5 420 342.8 85", "1346 3.78 2000 720 70", "950 100 1350 600 60", "420 192 537 345 60"],
+  "//latch": "latch (2026-12-22, refp worktree): no CFGMEM macros at all - the eight configuration memories are cfgmem_latch16 (4096 sg13cmos5l_dlhq_1 latches + the read muxes) free-placed by the flow; scr60's recipe otherwise, only the two SRAM density screens, no mouth keep-outs; the art stays.",
+  "//latch2": "latch2 (2026-12-22): latch + a hard placement keep-out over the area above SRAM[1] (x 3.36-420, y 531.54-710.64, ~75k um2): in latch, 11 nets straddled SRAM[1] (logic above it talking to logic below) and 467 of the 590 violations at pass 8 were their Metal4 shorts inside the SRAM's routing walls, 119 more at its top-right corner, 4 elsewhere. The 75 % screen over that area goes (redundant).",
+  "//latch4": "latch4 (2026-12-22): latch2 with SRAM[1] moved up to y 491.4 (top 682.74, 24.12 um = 6.4 rows below the core's top row at 706.86) so Metal3 can route through the strip above it; the routing walls, the channel screen (now 192.5-494.00) and the hard keep-out (now the strip 682.74-710.64) follow it.",
+  "KEEPOUT_BOXES": ["3.36 682.74 420.0 710.64"],
+  "//latch4_usb": "latch4_usb (2026-12-23, PROMOTED: local_build, the exact recipe is src/config_merged_latch4_usb.json): the latch4 recipe on the tracer second-trigger / change-only + USB low-speed RTL (301c64b).  SRAM-wall straddle count 1, GRT overflow 142 (scr60 11473: the latch arrays take the CFGMEM macros' routing walls away), GPL 1.285; the router closed at pass 48 after three Metal2 spacing violations against the clock tree held from pass 21, and at 53 and 57 after the antenna repairs; 90764 instances, utilisation 70.14 %; signoff clean (route DRC, antenna, LVS, KLayout full deck 0, IR drop 0.46 mV); 14.5 ns derated: setup typ +0.601, fast +1.084, slow -6.714; hold fast +0.023, typ +0.229.  Gate level on final/nl: basic 8/8, PRISM 111 pass / 3 netlist skips.  A spare draw with the channel screen at 83 (config_merged_latch4_usb2.json) ended with 2 routing DRC errors at the pass limit.",
+  "DENSITY_SCREENS": ["0 192.5 420 494.00 85"],
   "//TIMING_VIOLATION_CORNERS": "the 3.1 PDK config checks every corner ('*'); the 3.0.2 PDK checked '*typ*' only; the slow corner has always been negative on this design",
   "TIMING_VIOLATION_CORNERS": ["*typ*"]
 }

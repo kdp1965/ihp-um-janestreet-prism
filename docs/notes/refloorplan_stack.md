@@ -50,5 +50,12 @@ LVS / antenna clean, the DFFRAM pair bench passes on RTL and both netlists.  Vie
   horizontal demand sits before the router runs; the DRC report binned by region shows
   where it fails.
 
-Nothing of this is committed; the worktree stays as the record.  scr60 remains the
-submission candidate (usbfs worktree, `usb-fs` fee405c + e560fc2).
+The way out was no macro at all: the eight configuration memories as free-placed
+RTL latches (`cfgmem_latch16`, `CFGMEM_LATCH`; `//latch`, `//latch2`, `//latch4` in
+`src/config.json`, the recipes `src/config_merged_latch*.json`).  Global-routing
+overflow fell to 28 (latch4) from scr60's 11473; what remained was the placer
+straddling SRAM[1], cured by a hard keep-out over the strip above it with the SRAM
+moved up to y 491.4.  latch4 signed off (typ +0.502) and latch4_usb, the same recipe
+on the tracer second-trigger and USB low-speed RTL, was promoted on 2026-12-23
+(docs/notes/librelane31_recipe.md has the numbers).  The stack macros stay in
+`../DFFRAM-stack`, unused.

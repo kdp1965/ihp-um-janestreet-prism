@@ -355,7 +355,7 @@ buffer, and 10BASE-T needs magnetics, a driver and a comparator.
 | `test/` | The cocotb bench, the PRISM tests and device models, the firmware programs |
 | `fpga/arty_a7/` | The Arty A7 build, its Ethernet bridge and board scripts |
 | `tools/` | Placement, routing and board-side helper scripts |
-| `macros/` | The CFGMEM latch-array macros |
+| `macros/` | The CFGMEM latch-array macros of the earlier floorplans (the hardened tile places the latches as standard cells, `CFGMEM_LATCH`) |
 | `local_build/` | The hardened layout the GitHub workflow publishes |
 | `docs/` | The documentation below |
 

@@ -76,13 +76,31 @@ saved state at any time.
   a run) screens a draw: every run that closed counted 0.  scr60 closed
   at the register-file screen 60 after a one-violation plateau of 1.5 h.
 
+- The latch CFGMEM (latch4, the refp worktree, 2026-12-22/23): the eight
+  configuration memories as `cfgmem_latch16` RTL (`CFGMEM_LATCH`), free-placed
+  standard-cell latches instead of the DFFRAM macros.  Global-routing overflow
+  fell from 11473 to 28-142: the macro columns' routing walls were the
+  congestion.  What the latch floorplan still needed: the SRAM channel screen
+  (x 0-420, y 192.5-494) at 85 %, SRAM[1] moved up to y 491.4 so Metal3
+  routes through the strip above it, and a hard placement keep-out
+  (`KEEPOUT_BOXES`, Project.MouthKeepouts) over that strip: without it the
+  placer straddled SRAM[1] and the straddling nets' Metal4 shorts inside the
+  SRAM's routing walls never closed (docs/notes/refloorplan_stack.md).  The
+  draw screen is the same: nets with guides crossing an SRAM wall after guide
+  repair (latch4 0, latch4_usb 1, both closed).  Promoted 2026-12-23 as
+  latch4_usb (the tracer's second trigger and the USB low-speed RTL on it).
+
 ## Numbers
 
-| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) | 3.1, 60 MHz RTL (t31_60a) | 3.1, USB FS RTL (scr60) |
-|---|---|---|---|---|
-| global-routing overflow | 28365 | 12402 | 11048 | 11473 |
-| router closed at iteration | 34 / 14 / 7 | 49 / 13 | 52 / 61 / 67 | 58 / 36 |
-| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % | 72094 / 73.52 % | 72457 / 74.32 % |
-| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 | +0.766 / +1.207 / -6.426 | +0.579 / +1.096 / -6.057 |
-| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 | +0.004 / +0.173 | +0.062 / +0.228 |
-| DRC, LVS, antenna | 0 | 0 | 0 | 0 |
+| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) | 3.1, 60 MHz RTL (t31_60a) | 3.1, USB FS RTL (scr60) | 3.1, latch CFGMEM (latch4) | 3.1, latch CFGMEM, trace2 + USB LS RTL (latch4_usb) |
+|---|---|---|---|---|---|---|
+| global-routing overflow | 28365 | 12402 | 11048 | 11473 | 28 | 142 |
+| router closed at iteration | 34 / 14 / 7 | 49 / 13 | 52 / 61 / 67 | 58 / 36 | 48 / 59 | 48 / 53 / 57 |
+| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % | 72094 / 73.52 % | 72457 / 74.32 % | 90392 / 69.90 % | 90764 / 70.14 % |
+| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 | +0.766 / +1.207 / -6.426 | +0.579 / +1.096 / -6.057 | +0.502 / +1.028 / -5.264 | +0.601 / +1.084 / -6.714 |
+| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 | +0.004 / +0.173 | +0.062 / +0.228 | +0.043 / +0.243 | +0.023 / +0.229 |
+| DRC, LVS, antenna | 0 | 0 | 0 | 0 | 0 | 0 |
+
+The latch columns' instance counts include the 4096 latches and their
+multiplexers that were inside the CFGMEM macros before (the macro tile
+counted one instance per macro).
