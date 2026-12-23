@@ -703,3 +703,23 @@ Open:
     a file); a drive left configured when the chip was restarted ignored
     three later bus resets until re-plugged, so the program now restarts
     its session when both lines stay low for 100 ms.
+46. **A wireless keyboard / mouse dongle, and HID reports (2026-12-23).**
+    The HP Wireless Keyboard Kit receiver on the host port turned out to
+    be a full-speed device and enumerated on the first run: three HID
+    interfaces (keyboard 03/01/01 on endpoint 0x81, a consumer-control one
+    on 0x82 that STALLs SET_IDLE, mouse 03/01/02 on 0x83, 8-byte interrupt
+    IN endpoints).  `usbhost_fs` now records the HID interrupt endpoints,
+    sends SET_IDLE and SET_PROTOCOL boot and polls them every 8 ms, printing
+    each report decoded (modifiers and key names, mouse buttons and
+    movement); with nobody at the keyboard the poll is three NAKs a period,
+    `hid=0` in the statistics, waiting for the morning.
+47. **The low-speed host in simulation (2026-12-23).**  `chroma_usb_ls_host`
+    (the full-speed host with the J after an EOP read on D−) on the new
+    PRELOAD2[31] mode of the line-code units (the transmitter's J on D−,
+    the recoverer stepping every fourth clock): `test_usb_ls_host` runs the
+    full-speed host's eight scenarios at 40 clocks per bit against the
+    model's device end in low-speed polarity and passes, as do
+    `test_usb_fs_host` and `test_usb_fs_48` on the changed recoverer.
+    `make LS=1` builds `usbhost_ls.hex` (keep-alives in place of SOFs, a
+    low-speed device detected by D− high); no low-speed device on the bench
+    yet.

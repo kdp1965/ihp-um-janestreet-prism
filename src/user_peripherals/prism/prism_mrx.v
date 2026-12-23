@@ -28,7 +28,10 @@
 // visits it) and `active` says a packet is being received; it ends on SE0
 // (both lines low for two clocks: the EOP) or after seven bit times without
 // an edge, and `hold` (the shard's own transmitter is on the line) keeps
-// the recoverer off.  Strobes are never closer than a clock under the bit
+// the recoverer off.  `ls` (USB low speed, 1.5 Mb/s) swaps the polarity (J
+// is D- high, so the packet starts with D+ rising) and runs the machine
+// every fourth clock, `hb` then counting those steps (5 = 20 clocks, half
+// of the 40-clock bit at 60 MHz).  Strobes are never closer than a clock under the bit
 // time (four clocks at four per bit): a bit sampled a clock early (the two
 // halves of a clock seeing alternate edges, ddr) is held a clock, so the
 // FSM's byte-end work always has its four clocks.
@@ -48,6 +51,7 @@ module prism_mrx
     input  wire       ddr,          // two samples per clock: line_h then line
     input  wire       nrzi,         // NRZI (USB) instead of Manchester
     input  wire       hold,         // NRZI: the line carries our own transmission
+    input  wire       ls,           // NRZI: USB low speed: J is D- high, and the machine steps every fourth clock
     input  wire       line,         // synchronised receive line (rising-edge sample)
     input  wire       line_h,       // the falling-edge sample half a clock earlier (ddr)
     input  wire       line2,        // NRZI: the other line of the pair (D-), for SE0
@@ -67,6 +71,8 @@ module prism_mrx
     reg        q_v, q_bit;          // NRZI: a sampled bit held back one clock (minimum strobe spacing)
     reg  [4:0] gap;                 // NRZI: clocks since the last strobe (saturating)
     reg        se0_d;
+    reg  [1:0] presc;               // NRZI low speed: the machine steps every fourth clock, hb in those steps
+    wire       step   = ~(nrzi & ls) | (presc == 2'd3);
     wire       se0    = nrzi & ~line & ~line2;
     wire       se0_q  = se0 & se0_d;                       // two clocks: not a skew glitch at a transition
     // first sample of the clock: the falling-edge one (none without ddr)
@@ -93,7 +99,7 @@ module prism_mrx
     // receiver's pin and must not move the sample point (a USB full speed
     // bit is four clocks at 48 MHz; the margin is two).
     wire       n_edge_a  = line_d ^ sa;
-    wire       arm_a     = run_a & ~active & n_edge_a & ~sa;             // J -> K: D+ falls
+    wire       arm_a     = run_a & ~active & n_edge_a & (sa == ls);      // J -> K: D+ falls (low speed: rises)
     wire       acc_a     = run_a &  active & n_edge_a & (since >= blank_ld);
     wire       smp_a     = run_a &  active & ~acc_a & (blank == {1'b0, hb});
     wire       wrap_a    = run_a &  active & ~acc_a & (blank == period_1);
@@ -108,7 +114,7 @@ module prism_mrx
     wire       active_a  = active | arm_a;
     // step b
     wire       n_edge_b  = sa ^ line;
-    wire       arm_b     = ~active_a & n_edge_b & ~line;
+    wire       arm_b     = ~active_a & n_edge_b & (line == ls);
     wire       acc_b     = active_a & n_edge_b & (since_a >= blank_ld);
     wire       smp_b     = active_a & ~acc_b & (ph_a == {1'b0, hb});
     wire       wrap_b    = active_a & ~acc_b & (ph_a == period_1);
@@ -157,10 +163,13 @@ module prism_mrx
             q_v     <= 1'b0;
             q_bit   <= 1'b0;
             gap     <= 5'd31;
+            presc   <= 2'd0;
         end
         else
         begin
-            line_d <= line;
+            presc  <= presc + 2'd1;
+            if (step)
+                line_d <= line;
             se0_d  <= se0;
             if (!enable)
             begin
@@ -172,29 +181,32 @@ module prism_mrx
             end
             else if (nrzi)
             begin
-                valid_r <= fire;
-                if (fire)
-                    value <= q_v ? q_bit : take_bit;
-                q_v     <= fire ? (q_v & take) : (q_v | take);
-                if (take & ~(fire & ~q_v))
-                    q_bit <= take_bit;
-                gap     <= fire ? 5'd0 : (gap == 5'd31) ? gap : gap + 5'd1;
-                if (drop)
+                valid_r <= step & fire;
+                if (step)
                 begin
-                    active <= 1'b0;
-                    blank  <= 5'd0;
-                end
-                else
-                begin
-                    active <= active_b;
-                    blank  <= ph_b;
-                    if (arm_a | arm_b)
-                        prev_s <= 1'b1;                     // the J before the first K
+                    if (fire)
+                        value <= q_v ? q_bit : take_bit;
+                    q_v     <= fire ? (q_v & take) : (q_v | take);
+                    if (take & ~(fire & ~q_v))
+                        q_bit <= take_bit;
+                    gap     <= fire ? 5'd0 : (gap == 5'd31) ? gap : gap + 5'd1;
+                    if (drop)
+                    begin
+                        active <= 1'b0;
+                        blank  <= 5'd0;
+                    end
                     else
-                        prev_s <= prev_b;
-                    ones   <= ones_b;
-                    quiet  <= quiet_b;
-                    since  <= since_b;
+                    begin
+                        active <= active_b;
+                        blank  <= ph_b;
+                        if (arm_a | arm_b)
+                            prev_s <= ~ls;                  // the J before the first K
+                        else
+                            prev_s <= prev_b;
+                        ones   <= ones_b;
+                        quiet  <= quiet_b;
+                        since  <= since_b;
+                    end
                 end
             end
             else
@@ -225,7 +237,7 @@ endmodule
 // every data bit, so the chroma works on bytes (shift_term) and pops the
 // next one within a bit time.  When `start` drops the packet ends with the
 // EOP: SE0 for two bits, J for one, then the buffer is released.  J is D+
-// high, D- low (full speed); the three line signals go to pins with pinmux
+// high, D- low (full speed; D- high with `ls`, low speed); the three line signals go to pins with pinmux
 // code 6 as lanes 0 (D+), 1 (D-) and 2 (OE) of COMM_PINS.  `se0` (a host
 // chroma's bus reset) drives SE0 for as long as it is high and keeps the
 // transmitter busy, which holds the receiver off.
@@ -237,6 +249,7 @@ module prism_nrzi_tx
     input  wire       tick,         // bit clock
     input  wire       start,        // data bits to send (the chroma's output)
     input  wire       se0,          // force SE0 (bus reset): D+ = D- = 0 with OE
+    input  wire       ls,           // low speed: J is D- high
     input  wire       data,         // the shifter's output bit
     output wire       shift,        // a data bit went out: shift the next one in
     output wire       dp,
@@ -256,8 +269,8 @@ module prism_nrzi_tx
     assign shift = enable & tick & (st == S_DATA) & start & ~stuff;
     assign busy  = (st != S_IDLE) | se0_r;
     assign oe    = busy;
-    assign dp    = (st == S_SE0 || se0_r) ? 1'b0 :  level;
-    assign dm    = (st == S_SE0 || se0_r) ? 1'b0 : ~level;
+    assign dp    = (st == S_SE0 || se0_r) ? 1'b0 : ( level ^ ls);
+    assign dm    = (st == S_SE0 || se0_r) ? 1'b0 : (~level ^ ls);
 
     always @(posedge clk or negedge rst_n)
     begin

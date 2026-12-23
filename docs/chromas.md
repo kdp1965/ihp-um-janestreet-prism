@@ -51,7 +51,8 @@ as the board work proceeds.
 | [pio](#pio) | Logic analyser / waveform generator | unfractured | `test_pio` | not yet run |
 | [usb_ls](#usb_ls) | USB low-speed device | unfractured | `test_usb_device` | enumerated by a Mac (2026-12-20) |
 | [usb_fs](#usb_fs) | USB full-speed device | unfractured | `test_usb_fs_device`, `test_usb_fs_48` | enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM (2026-12-21) |
-| [usb_fs_host](#usb_fs_host) | USB full-speed host | unfractured | `test_usb_fs_host`, `test_usb_fs_host_4` | enumerates an FTDI cable and a thumb drive, bulk loopback, boot sector read (2026-12-22) |
+| [usb_fs_host](#usb_fs_host) | USB full-speed host | unfractured | `test_usb_fs_host`, `test_usb_fs_host_4` | enumerates an FTDI cable, a thumb drive and a wireless keyboard / mouse dongle (HID reports), bulk loopback, boot sector read (2026-12-22) |
+| [usb_ls_host](#usb_ls_host) | USB low-speed host | unfractured | `test_usb_ls_host` | not yet run (no low-speed device on the bench; the keyboard dongle turned out to be full speed) |
 | [eth_tx](#eth_tx) | 10BASE-T transmit | one shard | `test_ethernet_tx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
 | [eth_rx](#eth_rx) | 10BASE-T receive | one shard | `test_ethernet_rx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
 | [can_tx](#can_tx) | CAN 2.0A transmit | one shard | `test_can_tx`, `test_can_loop` | not yet run |
@@ -428,9 +429,10 @@ it into FIFO A with the CRC checked, ACKs good data and interrupts.
 | Datapath | recoverer in NRZI mode, NRZI transmitter on timer 2 with the forced-SE0 hook (`pin_out[1]` holds D+ = D− = 0 with OE for a bus reset), count3 against limit3 = 3 (the token's three bytes, then the turnaround periods), count1 on PRELOAD = 5 bit times, CRC-16 over the received bits (residue 0xB001), constants for the sync (0x80) and the ACK (0xD2), flags for "no answer expected" and "DATA packet follows", COMPARE as the data-follows marker |
 | Host | One transaction: clear host bit 0, write FIFO B = token (PID, {endp[0], addr}, {crc5, endp[3:1]}) followed for OUT / SETUP by the DATA packet (PID, payload, CRC-16), write COMPARE (0 = a DATA packet follows, 1 = token only), set host bit 0 (host = 11 for a SOF: go, no answer).  The answer lands in FIFO A: a handshake PID, or DATA PID + payload + CRC-16 (a good CRC is ACKed 6 bit times after the device's EOP and the interrupt follows the ACK; a bad one is not ACKed, the interrupt comes at once and the CRC register is not the residue), or nothing after 20 bit times (interrupt with FIFO A empty).  Bus reset: host = 10 with FIFO B empty holds SE0 until the CPU clears it (10 ms is the CPU's timing).  Registers: CFG2 0x7806500F, CONST 0xD280, PRELOAD 5 × bit clocks, limit3 3 (written after enable), CRC 0xA001 / 0xB001, shard 1 CFG0 = TX (+ SRAM for packets over 16 bytes). |
 
-Not in this version: low speed and the PRE token, attach detection (the
-CPU reads the line state), a NAK of received data, split and isochronous
-transactions.  Retries, data toggles, timeouts beyond the chroma's and the
+Not in this version: the PRE token (low speed through a hub), attach
+detection (the CPU reads the line state), a NAK of received data, split and
+isochronous transactions.  A low-speed device on the port itself is
+`usb_ls_host` below.  Retries, data toggles, timeouts beyond the chroma's and the
 whole protocol above packets are the CPU's: `test/programs/usbhost_fs`
 enumerates a device, drives an FTDI serial cable and reads a mass-storage
 device's boot sector in about 600 lines of C.
@@ -477,6 +479,37 @@ device's boot sector in about 600 lines of C.
   data stage is cleared with CLEAR_FEATURE, the CSW's signature and tag
   are checked, and the program restarts its session when both lines stay
   low for 100 ms, so the drive can be re-plugged without a reload.
+
+## usb_ls_host
+
+`usb_fs_host` for a low-speed device (1.5 Mb/s) plugged into the port
+itself: a keyboard or a mouse without a hub.  The same 24 states and the
+same CPU contract; what changes is in the registers.  PRELOAD2[31] puts the
+line-code units into low speed: the NRZI transmitter's J is D− high and the
+recoverer steps every fourth clock, so CFG3[7:4] counts steps of four
+(5 = 20 clocks, half of the 40-clock bit at 60 MHz, no double-edge
+sampling), and the one place the chroma reads the line level itself, the J
+after the device's EOP before its ACK, looks at D− instead of D+.  A
+low-speed host sends no SOF: the CPU keeps the device awake with a
+keep-alive (an EOP, SE0 for two bit times) each millisecond through the
+bus-reset hook.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_usb_ls_host.v` |
+| Machine | unfractured, both FIFOs, 24 states |
+| Pins | as `usb_fs_host`; the device's 1.5 k pull-up is on D− |
+| Registers | CFG3 0xC0000158 (pin 4, 5 steps per half bit, no CFG3[9]), PRELOAD2 = 39 \| (1 << 31), PRELOAD 200 (5 bit times), the rest as `usb_fs_host` |
+
+**Verification**
+
+- RTL, `test_usb_ls_host`: the full-speed host's eight scenarios at 40
+  clocks per bit with the model's device end in low-speed polarity: bus
+  reset, SETUP + DATA0 ACKed, IN with DATA1 ACKed by the chroma, NAK, no
+  answer, bad CRC, zero-length OUT, SOF without an interrupt, SETUP to
+  address 5 endpoint 1.  Passes (2026-12-23).
+- Not yet on the board: the wireless keyboard / mouse dongle on the bench
+  is a full-speed device (enumerated by `usb_fs_host`).
 
 ## eth_tx
 

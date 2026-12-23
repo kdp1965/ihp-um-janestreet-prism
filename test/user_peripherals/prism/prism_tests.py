@@ -27,6 +27,7 @@ from user_peripherals.prism.chroma_spi_master import *
 from user_peripherals.prism.chroma_onewire import *
 from user_peripherals.prism.chroma_usb_ls import *
 from user_peripherals.prism.chroma_usb_fs import *
+from user_peripherals.prism.chroma_usb_ls_host import *
 from user_peripherals.prism.chroma_usb_fs_host import *
 from user_peripherals.prism.chroma_eth_tx import *
 from user_peripherals.prism.chroma_eth_rx import *
@@ -2754,6 +2755,7 @@ class TraceMonitor:
         self.inputs  = []
         self.caps    = []
         self.task = None
+        self.chroma = None                              # for check_sparse's output check
 
     @staticmethod
     def iv(sig):
@@ -2797,6 +2799,22 @@ class TraceMonitor:
                            " ".join(f"{e:04x}" for e in exp[k:k + 6]) + f" (capture run length {self.run_length()})")
         return off
 
+    def check_sparse(self, got):
+        ''' `got` must be ALL the entries of the most recent capture, whose
+            clocks need not be consecutive (change-only); returns their golden
+            indices '''
+        idx = [i for i, c in enumerate(self.caps) if c][-len(got):]
+        exp = [self.entries[i] for i in idx]
+        if got != exp:
+            k = next((i for i in range(len(got)) if got[i] != exp[i]), len(got))
+            assert False, (f"{len(got)} sparse entries; first difference at {k}: got " +
+                           " ".join(f"{e:04x}" for e in got[k:k + 6]) + " expected " + " ".join(f"{e:04x}" for e in exp[k:k + 6]))
+        for k, e in enumerate(got):
+            exp_o = trace_outputs(e, self.chroma) if self.chroma is not None else None
+            if exp_o is not None:
+                assert exp_o == self.outs[idx[k]], f"entry {k} {e:04x}: outputs {exp_o:06x} != {self.outs[idx[k]]:06x}"
+        return idx
+
     def run_length(self):
         off = self.start_of_capture(); n = 0
         while off + n < len(self.caps) and self.caps[off + n]:
@@ -2831,6 +2849,7 @@ class TraceTest(PrismTest):
         await tqv.write_word_reg(REG_CFG1, (2 << 0) | (8 << 4))
         await bench.load_chroma(chroma_edge, chroma_edge_ctrlReg, chroma_edge_pinmuxReg)
         mon0 = self.start(TraceMonitor(dut, 0))
+        mon0.chroma = chroma_edge
         await self.clocks(20)
 
         def toggle():
@@ -2950,6 +2969,101 @@ class TraceTest(PrismTest):
         mon0.check(got)
         mon0.check_outputs(got, chroma_edge)
         assert await tqv.read_word_reg(REG_FIFO_ST) & 1 == 1        # and nothing more
+
+        # ---- change-only capture: the first clock of every state ------------
+        self.log("change-only: trigger in CNT_PIN, then one entry per state")
+        await tqv.write_word_reg(REG_TRACE_CFG, TRC_EN | TRC_CHG | TRC_TRIG_STATE | TRC_STATE(1))
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_ARM)
+        await activity(1500)
+        st = await status()
+        assert st & 0x7 == TRC_ST_RUNNING, f"{st:#x}"                # 1500 clocks of changes do not fill 1024 entries
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_STOP)
+        n = await fifo_bytes() // 2
+        assert 10 < n < 600, n
+        got = await readout(n)
+        idx = mon0.check_sparse(got)
+        off, last = idx[0], idx[-1]
+        assert trace_si(got[0]) == 1 and got[0] & TRC_E_EXEC, f"{got[0]:#x}"   # entry 0: the trigger cycle
+        assert all(trace_si(a) != trace_si(b) for a, b in zip(got, got[1:])), "two entries in a row from one state"
+        for i in range(off + 1, last + 1):                          # every clock in the window: captured iff the state changed
+            chg = trace_si(mon0.entries[i]) != trace_si(mon0.entries[i - 1])
+            assert bool(mon0.caps[i]) == chg, f"golden clock {i - off}: captured {mon0.caps[i]}, state change {chg}"
+        self.log(f"  {n} entries for {last - off + 1} clocks")
+
+        # ---- change-only with the selected input's changes too ---------------
+        self.log("change-only: states and the changes of input 2")
+        await tqv.write_word_reg(REG_TRACE_CFG, TRC_EN | TRC_CHG | TRC_CHG_IN | TRC_INPUT(2) | TRC_TRIG_NOW)
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_ARM)
+        await activity(1000)
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_STOP)
+        n = await fifo_bytes() // 2
+        got = await readout(n)
+        idx = mon0.check_sparse(got)
+        off, last = idx[0], idx[-1]
+        n_in = 0
+        for i in range(off + 1, last + 1):
+            chg = trace_si(mon0.entries[i]) != trace_si(mon0.entries[i - 1])
+            inp = ((mon0.inputs[i] ^ mon0.inputs[i - 1]) >> 2) & 1
+            n_in += inp and not chg
+            assert bool(mon0.caps[i]) == bool(chg or inp), f"golden clock {i - off}: captured {mon0.caps[i]}, state {chg} input {inp}"
+        assert n_in > 5, n_in                                       # input changes alone did get entries
+        self.log(f"  {n} entries, {n_in} of them for an input change alone")
+
+        # ---- second trigger condition: AND ------------------------------------
+        self.log("trigger 2: in CNT_PIN AND input 2 high")
+        dut.ui_in[2].value = 1
+        await self.clocks(30)
+        await tqv.write_word_reg(REG_TRACE_CFG, TRC_EN | TRC_TRIG_STATE | TRC_STATE(1) | TRC_T2_EN | TRC_T2_HIGH | TRC_T2_SEL(2))
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_ARM)
+        dut.ui_in[2].value = 0                                      # a falling edge: CNT_PIN with input 2 low
+        await self.clocks(60)
+        st = await status()
+        assert st & 0x7 == TRC_ST_ARMED, f"{st:#x}: triggered with the input low"
+        dut.ui_in[2].value = 1                                      # rising: CNT_PIN with input 2 high
+        await activity(1200)
+        st = await status()
+        assert st & 0x7 == TRC_ST_DONE, f"{st:#x}"
+        got = await readout(8)
+        off = mon0.check(got)
+        assert trace_si(got[0]) == 1 and (mon0.inputs[off] >> 2) & 1 == 1, f"{got[0]:#x}"
+        self.log("trigger 2: at once AND a rising edge of input 2")
+        dut.ui_in[2].value = 0
+        await self.clocks(30)
+        await tqv.write_word_reg(REG_TRACE_CFG, TRC_EN | TRC_TRIG_NOW | TRC_T2_EN | TRC_T2_RISE | TRC_T2_SEL(2))
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_ARM)
+        await self.clocks(60)
+        assert (await status()) & 0x7 == TRC_ST_ARMED
+        dut.ui_in[2].value = 1
+        await activity(1200)
+        got = await readout(8)
+        off = mon0.check(got)
+        assert (mon0.inputs[off] >> 2) & 1 == 1 and (mon0.inputs[off - 1] >> 2) & 1 == 0
+        assert trace_si(got[0]) == 0                                # WAIT sees the edge
+
+        # ---- second trigger condition: OR -------------------------------------
+        self.log("trigger 2: state 15 (never) OR in CNT_PIN")
+        await tqv.write_word_reg(REG_TRACE_CFG, TRC_EN | TRC_TRIG_STATE | TRC_STATE(15) | TRC_T2_EN | TRC_T2_OR | TRC_T2_STATE | TRC_T2_SEL(1))
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_ARM)
+        await self.clocks(60)
+        assert (await status()) & 0x7 == TRC_ST_ARMED
+        await activity(1200)
+        got = await readout(8)
+        off = mon0.check(got)
+        assert trace_si(got[0]) == 1 and trace_si(mon0.entries[off - 1]) != 1, f"{got[0]:#x}"
+        self.log("trigger 2: a rising edge of input 2 OR a falling one")
+        dut.ui_in[2].value = 1
+        await self.clocks(30)
+        await tqv.write_word_reg(REG_TRACE_CFG, TRC_EN | TRC_TRIG_EDGE | TRC_EDGE_RISE | TRC_INPUT(2) | TRC_T2_EN | TRC_T2_OR | TRC_T2_FALL | TRC_T2_SEL(2))
+        await tqv.write_word_reg(REG_TRACE_CTRL, TRC_ARM)
+        await self.clocks(60)
+        assert (await status()) & 0x7 == TRC_ST_ARMED
+        dut.ui_in[2].value = 0                                      # the falling edge triggers through condition 2
+        await activity(1200)
+        got = await readout(8)
+        off = mon0.check(got)
+        assert (mon0.inputs[off] >> 2) & 1 == 0 and (mon0.inputs[off - 1] >> 2) & 1 == 1
+        dut.ui_in[2].value = 0
+        await self.clocks(30)
 
         # ---- both SRAMs as one buffer for shard 0 ----------------------------
         self.log("big buffer: 2048 entries across both SRAMs")
@@ -4868,6 +4982,15 @@ class UsbFsHostTest(PrismTest):
         ui_in[4:5] at BIT clocks per bit. '''
     name = "USB full-speed host Chroma"
     BIT = 5.0
+    FS = True                                   # the model's polarity
+    CHROMA = (chroma_usb_fs_host, chroma_usb_fs_host_ctrlReg, chroma_usb_fs_host_pinmuxReg)
+    IRQ_READS = 60
+
+    def cfg3(self, nbit):
+        return 4 | (1 << 3) | (nbit << 4) | (1 << 8) | CFG3_MRX_DDR | CFG3_NRZI_RX | CFG3_NRZI_TX
+
+    def preload2(self, nbit):
+        return nbit - 1                                                       # the transmitter's bit clock
 
     @staticmethod
     def token_bytes(pid, addr, endp):
@@ -4880,8 +5003,8 @@ class UsbFsHostTest(PrismTest):
 
     async def setup(self, nbit):
         tqv, bench = self.tqv, self.bench
-        await tqv.write_word_reg(REG_CFG3, 4 | (1 << 3) | (nbit << 4) | (1 << 8) | CFG3_MRX_DDR | CFG3_NRZI_RX | CFG3_NRZI_TX)
-        await tqv.write_word_reg(REG_PRELOAD2, nbit - 1)                      # the transmitter's bit clock
+        await tqv.write_word_reg(REG_CFG3, self.cfg3(nbit))
+        await tqv.write_word_reg(REG_PRELOAD2, self.preload2(nbit))
         await tqv.write_word_reg(REG_COMM_PINS, 0x22000)                      # uo_out[2] D+, [3] D-, [4] OE
         await tqv.write_word_reg(REG_CFG2, 0x7806500F)                        # in16 busy, in19 comm0, in28 comm1, in29 count3_cmp, in30 comm3, in31 comm2
         await tqv.write_word_reg(REG_CONST, (0xD2 << 8) | 0x80)              # K0 sync, K1 ACK
@@ -4890,7 +5013,7 @@ class UsbFsHostTest(PrismTest):
         await tqv.write_word_reg(REG_CRC_POLY, 0xA001)                        # CRC-16/USB, reflected
         await tqv.write_word_reg(REG_CRC_EXP, 0xB001)                         # its residual
         await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)          # FIFO B = TX (the CPU writes)
-        await bench.load_chroma(chroma_usb_fs_host, chroma_usb_fs_host_ctrlReg | CFG_FIFO_SRAM, chroma_usb_fs_host_pinmuxReg)
+        await bench.load_chroma(self.CHROMA[0], self.CHROMA[1] | CFG_FIFO_SRAM, self.CHROMA[2])
         await tqv.write_byte_reg(REG_LIMIT3, 3)                               # (holds only while enabled)
 
     async def fill(self, token, data=None):
@@ -4904,8 +5027,8 @@ class UsbFsHostTest(PrismTest):
     async def go(self, no_answer=False):
         await self.tqv.write_byte_reg(REG_HOST, 0x03 if no_answer else 0x01)
 
-    async def wait_irq(self, reads=60):
-        for _ in range(reads):
+    async def wait_irq(self, reads=None):
+        for _ in range(reads or self.IRQ_READS):
             if await self.bench.irq():
                 await self.tqv.write_byte_reg(REG_INT_CLR0, 0x80)
                 return True
@@ -4920,7 +5043,7 @@ class UsbFsHostTest(PrismTest):
     async def run(self):
         tqv, bench, BIT = self.tqv, self.bench, self.BIT
         nbit = int(BIT)
-        dev = self.start(usb.UsbHost(self.dut, BIT, fs=True))                 # the device end: idle J by its pull-up
+        dev = self.start(usb.UsbHost(self.dut, BIT, fs=self.FS))              # the device end: idle J by its pull-up
         await self.setup(nbit)
         await self.clocks(8 * nbit)
         assert dev.device_lines()[2] == 0, "bus driven while idle"
@@ -5054,3 +5177,22 @@ class UsbFsHost4Test(UsbFsHostTest):
     ''' The host chroma at 4 clocks per bit (48 MHz) '''
     name = "USB full-speed host Chroma at 4 clocks per bit"
     BIT = 4.0
+
+
+class UsbLsHostTest(UsbFsHostTest):
+    ''' The low-speed host chroma (chroma_usb_ls_host) at 40 clocks per bit
+        (1.5 Mb/s at 60 MHz): PRELOAD2[31] puts the line-code units in low
+        speed (J = D- high, the recoverer stepping every fourth clock with 5
+        steps per half bit, no double-edge sampling) and the device end of
+        the model answers in low-speed polarity.  The same scenarios. '''
+    name = "USB low-speed host Chroma (40 clocks per bit)"
+    BIT = 40.0
+    FS = False
+    CHROMA = (chroma_usb_ls_host, chroma_usb_ls_host_ctrlReg, chroma_usb_ls_host_pinmuxReg)
+    IRQ_READS = 500
+
+    def cfg3(self, nbit):
+        return 4 | (1 << 3) | (5 << 4) | (1 << 8) | CFG3_NRZI_RX | CFG3_NRZI_TX   # 5 steps of 4 clocks per half bit
+
+    def preload2(self, nbit):
+        return (nbit - 1) | (1 << 31)                                         # 40 clocks a bit, low speed

@@ -161,6 +161,18 @@ TRC_EDGE_FALL  = 1 << 4
 TRC_EDGE_ANY   = 2 << 4
 def TRC_STATE(si): return (si & 0x1f) << 8
 def TRC_INPUT(n):  return (n & 0x1f) << 16
+TRC_CHG        = 1 << 7   # change-only: after the trigger entry only the first clock of every state
+TRC_CHG_IN     = 1 << 13  #   and every clock input TRC_INPUT(n) changed
+TRC_T2_EN      = 1 << 15  # a second trigger condition, ANDed with the first
+TRC_T2_OR      = 1 << 21  #   ORed instead
+def TRC_T2_SEL(n): return (n & 0x1f) << 22   # its state or PRISM input
+TRC_T2_STATE   = 0 << 27  # in state TRC_T2_SEL(si)
+TRC_T2_HIGH    = 1 << 27  # input TRC_T2_SEL(n) high
+TRC_T2_LOW     = 2 << 27  # low
+TRC_T2_RISE    = 3 << 27  # rising
+TRC_T2_FALL    = 4 << 27  # falling
+TRC_T2_ANY     = 5 << 27  # either edge
+TRC_T2_JUMP    = 6 << 27  # state TRC_T2_SEL(si) taking either jump
 TRC_ARM  = 1
 TRC_STOP = 2
 TRC_ST_ARMED   = 1 << 0

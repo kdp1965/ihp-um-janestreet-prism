@@ -21,7 +21,7 @@ from user_peripherals.prism.prism_tests import (
     SpiSlaveTest, UartTxTest, FifoLoopTest, SramFifoTest, EdgeTest, UsbDeviceTest, EthernetTxTest, EthernetRxTest, EthernetLoopTest, FracturedTest,
     TraceTest, Timer2Test, ConstTableTest, I2cMasterTest, SamplerTest, I2cSlaveTest, PioTest, SpiMasterTest,
     OneWireTest, Fifo32Test, CounterTest, Count3Test, CanRxTest, CanTxTest, CanLoopTest, UartRxTest, UartLoopTest, JtagMasterTest, SpwTxTest, SpwTxFracturedTest, SpwRxTest, SpwLinkTest, SwdHostTest, Ps2HostTest, VgaPinsTest, VgaTest,
-    HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, usb_fs_phase_class)
+    HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, UsbLsHostTest, usb_fs_phase_class)
 
 
 async def run(dut, test_class):
@@ -225,6 +225,11 @@ async def test_usb_fs_host(dut):
 @cocotb.test()
 async def test_usb_fs_host_4(dut):
     await run(dut, UsbFsHost4Test)
+
+
+@cocotb.test()
+async def test_usb_ls_host(dut):
+    await run(dut, UsbLsHostTest)
 
 # The edge-phase sweep: one test per point (the bench resets once per test).
 # D+ rises `rise` ns after the rising clock edge and falls 2 ns later or

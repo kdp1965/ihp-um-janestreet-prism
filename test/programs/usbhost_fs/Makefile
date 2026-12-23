@@ -6,7 +6,19 @@
 # Modeled on tinyQV-sdk/example-sim-project: links start.o + tinyQV-sim.a
 # against memmap_sim (32KB flash at 0, 8KB PSRAM A/B).
 
+# LS=1 builds usbhost_ls: the same program on chroma_usb_ls_host for a
+# low-speed device (1.5 Mb/s, PRELOAD2[31]), keep-alives instead of SOFs.
+LS              ?= 0
+ifeq ($(LS),1)
+PROJECT_NAME    ?= usbhost_ls
+CHROMA_SRCS      = chroma_usb_ls_host.c
+LS_DEFS          = -DUSB_LS
+OBJDIR          ?= obj_ls
+else
 PROJECT_NAME    ?= usbhost_fs
+CHROMA_SRCS      = chroma_usb_fs_host.c
+LS_DEFS          =
+endif
 OUT_DIR         ?= ../..
 RISCV_TOOLCHAIN ?= /opt/tinyQV
 TINYQV_SDK      ?= $(HOME)/Documents/Other/TinyTapeout/TinyQV/tinyQV-sdk
@@ -18,13 +30,12 @@ LD      = $(RISCV_TOOLCHAIN)/bin/riscv32-unknown-elf-ld
 OBJCOPY = $(RISCV_TOOLCHAIN)/bin/riscv32-unknown-elf-objcopy
 
 SRCS        = main.c
-CHROMA_SRCS = chroma_usb_fs_host.c
 vpath %.c $(CHROMA_DIR)
 
 OBJS = $(addprefix $(OBJDIR)/,$(SRCS:.c=.o) $(CHROMA_SRCS:.c=.o))
 
 CLK_MHZ ?= 60
-CFLAGS = -O2 -DCLK_MHZ=$(CLK_MHZ) -I$(TINYQV_SDK) -I.. -march=rv32ec_zicsr_zcb_zicond_zilsd -mabi=ilp32e \
+CFLAGS = -O2 -DCLK_MHZ=$(CLK_MHZ) $(LS_DEFS) -I$(TINYQV_SDK) -I.. -march=rv32ec_zicsr_zcb_zicond_zilsd -mabi=ilp32e \
          -mno-strict-align -nostdlib -nostartfiles -ffreestanding \
          -ffunction-sections -fdata-sections -Wall -Werror -MMD -MP
 

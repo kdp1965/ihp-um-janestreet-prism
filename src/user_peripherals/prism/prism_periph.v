@@ -84,7 +84,9 @@
 //                     slot value) for one clock every PRELOAD2 + 1 clocks; 0 = off (Ethernet link pulses).
 //                     [24] restart the count on entry into state [29:25] (next SI == it, current SI != it):
 //                     a retriggerable timeout with no STEW bits; [30] one-shot: after its tick the timer
-//                     waits for the next entry instead of running on
+//                     waits for the next entry instead of running on; [31] USB low speed: the NRZI
+//                     transmitter's J is D- high and the recoverer steps every fourth clock (CFG3[7:4] in
+//                     steps of four clocks: 5 and PRELOAD2 = 39 at 60 MHz, 1.5 Mb/s, no CFG3[9])
 //     +0x58  COUNT3   [7:0] count3, [15:8] its limit, [23:16] mask: the comm bits a limit load clears (byte
 //                     lanes 0-2 writable; a disable clears the count, not the limit or the mask).  count3
 //                     counts up only; command = {pin_out[3] if CFG0[12], output 11}:
@@ -114,7 +116,11 @@
 //                       [1] big: both SRAMs as one buffer, [6] other: trace into the other shard's SRAM instead of
 //                       this shard's (its own SRAM FIFO keeps running), [3:2] trigger: 0 = at once, 1 = in state [12:8], 2 = state
 //                       [12:8] taking either jump, 3 = an edge on PRISM input [20:16] ([5:4]: 0 rising, 1 falling,
-//                       2/3 either)
+//                       2/3 either).  [15] a second condition on the trigger, ANDed with the first ([21] = ORed):
+//                       [29:27] 0 = in state [26:22], 1 = PRISM input [26:22] high, 2 = low, 3 = rising, 4 = falling,
+//                       5 = either edge, 6 = state [26:22] taking either jump.  [7] change-only: after the trigger
+//                       entry a clock is recorded only when the state changed (the first clock of every state; with
+//                       [13] also every clock PRISM input [20:16] changed), so a buffer holds a long stretch of execution
 //     +0x48  TRACE_CTRL write [0] arm (flushes the SRAM FIFO, waits for the trigger, then records every clock
 //                       until the buffer is full), [1] stop; read [0] armed, [1] running, [2] done, [3] big,
 //                       [4] active.  Entry (16 bits, two per SRAM word, prism_trace_port.v) = [4:0] SI,
@@ -353,6 +359,12 @@ module tqvp_prism
     localparam       TRC_SI           = 8;     // [12:8]
     localparam       TRC_IN           = 16;    // [20:16]
     localparam       TRC_OTHER        = 6;     // trace into the other shard's SRAM
+    localparam       TRC_CHG          = 7;     // change-only capture after the trigger entry
+    localparam       TRC_CHG_IN       = 13;    //   also when input [20:16] changes
+    localparam       TRC_T2_EN        = 15;    // second trigger condition
+    localparam       TRC_T2_OR        = 21;    //   ORed with the first (default AND)
+    localparam       TRC_T2_SEL       = 22;    //   [26:22] its state or input
+    localparam       TRC_T2_MODE      = 27;    //   [29:27] 0 state, 1 high, 2 low, 3 rising, 4 falling, 5 either, 6 state jumping
     localparam       T2_RELOAD        = 24;    // PRELOAD2: restart on entry into state [29:25]
     localparam       T2_STATE         = 25;
     localparam       T2_ONESHOT       = 30;
@@ -380,7 +392,7 @@ module tqvp_prism
     localparam [13:0] SRAM_BYTES      = 14'd4 << SRAM_AW;
     localparam        SRAM_SHARED     = (SRAM_FIFO == 1);
     localparam        NSRAM           = (SRAM_FIFO > SHARDS) ? SHARDS : SRAM_FIFO;
-    localparam        TRC_CFG_W       = 21;    // TRACE_CFG bits in use (write-only: no readback, to spare the read mux)
+    localparam        TRC_CFG_W       = 30;    // TRACE_CFG bits in use (write-only: no readback, to spare the read mux)
 
     // The flop FIFOs: shard 0 (A) FIFO_AW_A, shard 1 (B) FIFO_AW_B deep.  A
     // FIFO deeper than 16 bytes keeps CFG1's 4-bit levels in 4-byte units.
@@ -694,6 +706,7 @@ module tqvp_prism
             wire                      mrx_active;                // NRZI: a packet is coming in
             wire                      nrzi_rx  = cfg3[CFG3_NRZI_RX];
             wire                      nrzi_tx  = cfg3[CFG3_NRZI_TX];
+            wire                      usb_ls   = preload2[31];           // USB low speed (PRELOAD2[31])
             wire                      rx_strobe;                 // NRZI: a recovered bit for the shifter and the CRC
             wire                      tx_shift, tx_busy, tx_dp, tx_dm, tx_oe;   // the NRZI transmitter
             // Double-edge sampling for the recoverer (CFG3[9]): the raw pin is
@@ -1263,6 +1276,7 @@ module tqvp_prism
                 .ddr     ( mrx_ddr                ),
                 .nrzi    ( nrzi_rx                ),
                 .hold    ( tx_busy                ),
+                .ls      ( usb_ls                 ),
                 .line    ( mrx_ddr ? mrx_p_s[1] : in_s[cfg3[2:0]] ),
                 .line_h  ( mrx_h_s[1]             ),
                 .line2   ( in_s[{2'b00, cfg3[2:0]} + 5'd1] ),
@@ -1284,6 +1298,7 @@ module tqvp_prism
                 .tick    ( timer2_tick            ),
                 .start   ( exec & out_s[2]        ),
                 .se0     ( exec & out_s[1]        ),
+                .ls      ( usb_ls                 ),
                 .data    ( shift_data             ),
                 .shift   ( tx_shift               ),
                 .dp      ( tx_dp                  ),
@@ -1464,21 +1479,42 @@ module tqvp_prism
             wire [1:0]                trc_trig  = trace_cfg[TRC_TRIG +: 2];
             wire [1:0]                trc_edge  = trace_cfg[TRC_EDGE +: 2];
             wire                      trc_in_now = in_s[trace_cfg[TRC_IN +: 5]];
+            wire                      trc_chg     = trace_cfg[TRC_CHG];          // change-only capture
+            wire                      trc_chg_in  = trace_cfg[TRC_CHG_IN];       //   also on the selected input's change
+            wire                      trc_t2_en   = trace_cfg[TRC_T2_EN];        // second trigger condition
+            wire                      trc_t2_or   = trace_cfg[TRC_T2_OR];        //   ORed instead of ANDed
+            wire [4:0]                trc_t2_sel  = trace_cfg[TRC_T2_SEL +: 5];
+            wire [2:0]                trc_t2_mode = trace_cfg[TRC_T2_MODE +: 3];
+            wire                      trc_in2_now = in_s[trc_t2_sel];
             localparam                SI_OTHER = (NSRAM > 1) ? (1 - SI) : SI;   // the other shard's SRAM
             wire                      trc_full_in = big_act ? trc_full_v[(NSRAM > 1) ? NSRAM-1 : 0] :
                                                     trace_cfg[TRC_OTHER] ? trc_full_v[SI_OTHER] : trc_full_v[SI];
-            reg                       trc_in_prev;
+            reg                       trc_in_prev, trc_in2_prev;
+            reg                       trc_si_chg;                          // the state changed this clock
             reg                       trc_armed, trc_running, trc_done;
             wire                      trc_edge_hit = trc_edge[1] ? (trc_in_now ^ trc_in_prev) :
                                                      trc_edge[0] ? (!trc_in_now & trc_in_prev) :
                                                                    (trc_in_now & !trc_in_prev);
             wire                      trc_si_hit = (si_s == trace_cfg[TRC_SI +: SI_W]);
-            wire                      trc_trigger = trc_armed &
-                                                    ((trc_trig == 2'd0) |
-                                                     (trc_trig == 2'd1 && trc_si_hit) |
-                                                     (trc_trig == 2'd2 && trc_si_hit && exec && (|match_s)) |
-                                                     (trc_trig == 2'd3 && trc_edge_hit));
-            wire                      trc_capture = trc_act & (trc_running | trc_trigger) & !trc_full_in;
+            wire                      trc_hit1 = (trc_trig == 2'd0) |
+                                                 (trc_trig == 2'd1 && trc_si_hit) |
+                                                 (trc_trig == 2'd2 && trc_si_hit && exec && (|match_s)) |
+                                                 (trc_trig == 2'd3 && trc_edge_hit);
+            wire                      trc_si2_hit = (si_s == trc_t2_sel);
+            wire                      trc_hit2 = (trc_t2_mode == 3'd0) ? trc_si2_hit :
+                                                 (trc_t2_mode == 3'd1) ? trc_in2_now :
+                                                 (trc_t2_mode == 3'd2) ? !trc_in2_now :
+                                                 (trc_t2_mode == 3'd3) ? (trc_in2_now & !trc_in2_prev) :
+                                                 (trc_t2_mode == 3'd4) ? (!trc_in2_now & trc_in2_prev) :
+                                                 (trc_t2_mode == 3'd5) ? (trc_in2_now ^ trc_in2_prev) :
+                                                 (trc_t2_mode == 3'd6) ? (trc_si2_hit && exec && (|match_s)) : 1'b0;
+            wire                      trc_cond = !trc_t2_en ? trc_hit1 : trc_t2_or ? (trc_hit1 | trc_hit2) : (trc_hit1 & trc_hit2);
+            wire                      trc_trigger = trc_armed & trc_cond;
+            // Change-only (TRC_CHG): after the trigger entry only the first clock of
+            // every state is recorded, and with TRC_CHG_IN every clock input [20:16]
+            // changed as well; otherwise every clock.
+            wire                      trc_change  = trc_si_chg | (trc_chg_in & (trc_in_now ^ trc_in_prev));
+            wire                      trc_capture = trc_act & (trc_trigger | (trc_running & (!trc_chg | trc_change))) & !trc_full_in;
             wire                      trc_ctrl_wr = prism_wr && win && shard_off == SH_TRACE_CTRL;
             wire                      trc_arm     = trc_act & trc_ctrl_wr & data_in[0];
             wire                      trc_stop    = trc_act & trc_ctrl_wr & data_in[1] & !data_in[0];
@@ -1496,6 +1532,8 @@ module tqvp_prism
                 if (!rst_n)
                 begin
                     trc_in_prev <= 1'b0;
+                    trc_in2_prev<= 1'b0;
+                    trc_si_chg  <= 1'b0;
                     trc_armed   <= 1'b0;
                     trc_running <= 1'b0;
                     trc_done    <= 1'b0;
@@ -1503,6 +1541,8 @@ module tqvp_prism
                 else
                 begin
                     trc_in_prev <= trc_in_now;
+                    trc_in2_prev<= trc_in2_now;
+                    trc_si_chg  <= (nsi_s != si_s);
 
                     if (!trc_act)
                     begin

@@ -22,12 +22,22 @@
  * the cable's TX wired to its RX this is the host talking to the device.
  * A mass-storage device (class 08/06/50) gets the bulk-only transport:
  * TEST UNIT READY, INQUIRY, READ CAPACITY and a READ(10) of block 0, whose
- * partition table and 55 AA signature are printed.
+ * partition table and 55 AA signature are printed.  A HID device (class
+ * 03 interfaces: a keyboard, a mouse, a wireless keyboard / mouse dongle)
+ * gets SET_IDLE and, for boot interfaces, SET_PROTOCOL boot, and its
+ * interrupt IN endpoints are polled every 8 ms: each report is printed
+ * decoded (keyboard modifiers and key codes, mouse buttons and movement).
  *
  * Pins: D+ ui_in[4] / uo_out[2], D- ui_in[5] / uo_out[3], buffer OE
  * uo_out[4]; the board's host jumpers give the 15 k pull-downs and VBUS.
  * FIFO A = shard 0's SRAM FIFO, FIFO B = shard 1's: 64-byte packets fit.
- * Not in the chroma: low speed, the resume signal, isochronous.
+ * Not in the chroma: the resume signal, isochronous.
+ *
+ * Built with -DUSB_LS (make LS=1, test/usbhost_ls.hex) it is usbhost_ls: the
+ * low-speed host chroma for a 1.5 Mb/s device on the port (D- high at idle),
+ * 40 clocks per bit, PRELOAD2[31] for the line-code units' polarity and
+ * rate, and a keep-alive (an EOP: SE0 for two bit times through the
+ * bus-reset hook) every millisecond in place of the SOF.
  */
 
 #include <stdint.h>
@@ -35,15 +45,33 @@
 #include <gpio.h>
 #include <uart.h>
 #include "tqv_prism.h"
+#ifdef USB_LS
+extern const uint32_t chroma_usb_ls_host[];
+extern const uint32_t chroma_usb_ls_host_ctrlReg;
+extern const uint32_t chroma_usb_ls_host_pinmuxReg;
+#define CHROMA                  chroma_usb_ls_host
+#define CHROMA_CTRL             chroma_usb_ls_host_ctrlReg
+#define CHROMA_PINMUX           chroma_usb_ls_host_pinmuxReg
+#define PROGRAM_NAME            "USBHOST_LS"
+#else
 extern const uint32_t chroma_usb_fs_host[];
 extern const uint32_t chroma_usb_fs_host_ctrlReg;
 extern const uint32_t chroma_usb_fs_host_pinmuxReg;
+#define CHROMA                  chroma_usb_fs_host
+#define CHROMA_CTRL             chroma_usb_fs_host_ctrlReg
+#define CHROMA_PINMUX           chroma_usb_fs_host_pinmuxReg
+#define PROGRAM_NAME            "USBHOST_FS"
+#endif
 
 #ifndef CLK_MHZ
 #define CLK_MHZ                 60
 #endif
 #define CLK_HZ                  (CLK_MHZ * 1000000u)
+#ifdef USB_LS
+#define BIT_CLOCKS              (CLK_HZ / 1500000u)        /* 40 at 60 MHz, 32 at 48 */
+#else
 #define BIT_CLOCKS              (CLK_HZ / 12000000u)       /* 5 at 60 MHz, 4 at 48 */
+#endif
 #define RDCYCLE_HZ              (CLK_HZ / 8u)              /* rdcycle counts once per 8-clock instruction cycle */
 #define MS_CYCLES               (RDCYCLE_HZ / 1000u)
 
@@ -52,8 +80,16 @@ extern const uint32_t chroma_usb_fs_host_pinmuxReg;
 #define PRISM_CFG_FIFO_SRAM     (1u << 31)
 #define SRAM_FIFO_COUNT(v)      (((v) >> 8) & 0x3fffu)
 #define PRISM_IRQ0              (1u << 31)
+#ifdef USB_LS
+#define CFG3_USB_FS             (4u | (1u << 3) | ((BIT_CLOCKS / 8) << 4) | (1u << 8) | (1u << 30) | (1u << 31))
+                                /* pin 4, enable, steps of 4 clocks per half bit (5 at 60 MHz), shifter <- recovered bit, NRZI RX, NRZI TX */
+#define PRELOAD2_USB            ((BIT_CLOCKS - 1) | (1u << 31))   /* the transmitter's bit clock, low speed */
+#define KEEPALIVE_CYCLES        (RDCYCLE_HZ / 500000u)     /* 2 us of SE0: an EOP is two bit times, 1.33 us */
+#else
 #define CFG3_USB_FS             (4u | (1u << 3) | (BIT_CLOCKS << 4) | (1u << 8) | (1u << 9) | (1u << 30) | (1u << 31))
                                 /* pin 4, enable, half clocks per half bit, shifter <- recovered bit, DDR, NRZI RX, NRZI TX */
+#define PRELOAD2_USB            (BIT_CLOCKS - 1)           /* the transmitter's bit clock */
+#endif
 
 #define PID_OUT    0xE1u
 #define PID_IN     0x69u
@@ -144,7 +180,7 @@ static uint16_t usb_crc16(const uint8_t *p, uint32_t n)
 
 /* ------------------------------------------------------------------ */
 
-static uint32_t n_sof, n_timeout, n_nak, n_retry, n_recover, n_xfer, n_loop, n_loop_ok, n_crc;
+static uint32_t n_sof, n_timeout, n_nak, n_retry, n_recover, n_xfer, n_loop, n_loop_ok, n_crc, n_hid;
 static uint32_t t_sof;
 static uint32_t frame;
 static uint8_t  rx[260];                        /* the last answer: PID, payload, CRC */
@@ -158,14 +194,14 @@ static uint32_t usb_setup(void)
 {
     uint32_t errors;
     prism_write(PRISM_REG_CTRL, 0);
-    errors = prism_load_chroma(chroma_usb_fs_host, PRISM_STATES);
+    errors = prism_load_chroma(CHROMA, PRISM_STATES);
     prism_write(PRISM_REG_FRAC_CFG, 0);
     prism_write(PRISM_REG_OUT_MASK0, 0x1FFFFF);
     prism_write(PRISM_REG_COND_MASK0, 0x3);
-    prism_write(PRISM_REG_CFG0, chroma_usb_fs_host_ctrlReg | PRISM_CFG_FIFO_SRAM);   /* FIFO A = the SRAM FIFO */
-    prism_write(PRISM_REG_PINMUX, chroma_usb_fs_host_pinmuxReg);
+    prism_write(PRISM_REG_CFG0, CHROMA_CTRL | PRISM_CFG_FIFO_SRAM);        /* FIFO A = the SRAM FIFO */
+    prism_write(PRISM_REG_PINMUX, CHROMA_PINMUX);
     prism_write(PRISM_SHARD_BASE(0) + PRISM_SH_CFG3, CFG3_USB_FS);
-    prism_write(PRISM_SHARD_BASE(0) + PRISM_SH_PRELOAD2, BIT_CLOCKS - 1);     /* the transmitter's bit clock */
+    prism_write(PRISM_SHARD_BASE(0) + PRISM_SH_PRELOAD2, PRELOAD2_USB);       /* the transmitter's bit clock (+ low speed) */
     prism_write(PRISM_SHARD_BASE(0) + PRISM_SH_COMM_PINS, 0x22000u);          /* uo_out[2] D+, [3] D-, [4] OE */
     prism_write(PRISM_SHARD_BASE(0) + PRISM_SH_CFG2, 0x7806500Fu);            /* in16 busy, in19 comm0, in28 comm1, in29 count3_cmp, in30 comm3, in31 comm2 */
     prism_write(PRISM_SHARD_BASE(0) + PRISM_SH_CONST, (0xD2u << 8) | 0x80u);  /* K0 sync, K1 ACK */
@@ -238,9 +274,19 @@ static int xfer(const uint8_t *tok, const uint8_t *data, uint32_t dlen, bool no_
     return (int)n;
 }
 
-/* the SOF: frame number, no answer */
+/* the SOF: frame number, no answer.  Low speed: a keep-alive instead, an EOP
+   (SE0 for two bit times) through the bus-reset hook, CPU-timed. */
 static void sof(void)
 {
+#ifdef USB_LS
+    uint32_t t0;
+    n_sof++;
+    prism_write_byte(PRISM_REG_HOST, 0x02);
+    t0 = read_cycle();
+    while (elapsed(t0) < KEEPALIVE_CYCLES) ;
+    prism_write_byte(PRISM_REG_HOST, 0x00);
+    return;
+#endif
     uint8_t t[3];
     uint32_t field = frame & 0x7FFu;
     t[0] = PID_SOF;
@@ -275,6 +321,10 @@ static uint16_t dev_vid, dev_pid;
 static uint8_t  ep_in, ep_out;                  /* the first bulk IN / OUT endpoints of the configuration */
 static uint8_t  dev_class;                      /* the first interface's class */
 static bool     tog_in, tog_out;                /* their data toggles */
+#define HID_MAX 4
+static uint8_t  hid_n;                          /* HID interrupt IN endpoints found in the configuration */
+static uint8_t  hid_if[HID_MAX], hid_ep[HID_MAX], hid_mps[HID_MAX], hid_sub[HID_MAX], hid_proto[HID_MAX];
+static bool     hid_tog[HID_MAX];
 
 /* SETUP token + DATA0 (8 bytes): the device must ACK */
 static int ctrl_setup(uint8_t addr, const uint8_t *s8)
@@ -444,6 +494,7 @@ static void stats(void)
     dputs(" crc=");       dput_dec(n_crc);
     dputs(" recover=");   dput_dec(n_recover);
     dputs(" loop=");      dput_dec(n_loop_ok); debug_uart_putc('/'); dput_dec(n_loop);
+    dputs(" hid=");       dput_dec(n_hid);
     dputs(" si=");        dput_dec(PRISM_DBGS_CURR_SI(prism_read(PRISM_REG_DBG_STATUS)));
     dputs(" in=");        dput_hex(prism_read(PRISM_REG_IN_DATA), 8);
     dputs(" out=");       dput_hex(prism_read(PRISM_REG_OUT_DATA), 6);
@@ -511,10 +562,12 @@ static bool enumerate(void)
     if (n < 9) return false;
     dputs("  interfaces "); dput_dec(buf[4]); dputs(" power "); dput_dec(buf[8] * 2); dputs(" mA");
     dputs(buf[7] & 0x40 ? " self-powered" : " bus-powered"); dnl();
+    uint8_t cur_if = 0, cur_class = 0, cur_sub = 0, cur_proto = 0;
     for (uint32_t pos = 0; pos + 1 < (uint32_t)n && buf[pos] >= 2; pos += buf[pos]) {
         const uint8_t *d = buf + pos;
         if (d[1] == 4 && d[0] >= 9) {
             if (!dev_class) dev_class = d[5];
+            cur_if = d[2]; cur_class = d[5]; cur_sub = d[6]; cur_proto = d[7];
             dputs("  interface "); dput_dec(d[2]); dputs(" alt "); dput_dec(d[3]);
             dputs(" class "); dput_hex(d[5], 2); debug_uart_putc('/'); dput_hex(d[6], 2); debug_uart_putc('/'); dput_hex(d[7], 2);
             dputs(" endpoints "); dput_dec(d[4]); dnl();
@@ -526,6 +579,13 @@ static bool enumerate(void)
             if ((d[3] & 3) == 2) {
                 if ((d[2] & 0x80) && !ep_in)  ep_in  = d[2] & 0xF;
                 if (!(d[2] & 0x80) && !ep_out) ep_out = d[2] & 0xF;
+            }
+            if ((d[3] & 3) == 3 && (d[2] & 0x80) && cur_class == 3 && hid_n < HID_MAX) {
+                hid_if[hid_n] = cur_if; hid_ep[hid_n] = d[2] & 0xF;
+                hid_mps[hid_n] = d[4] > 64 ? 64 : d[4];
+                hid_sub[hid_n] = cur_sub; hid_proto[hid_n] = cur_proto;
+                hid_tog[hid_n] = false;
+                hid_n++;
             }
         }
     }
@@ -549,6 +609,73 @@ static bool enumerate(void)
     if (n < 0) return false;
     dputs("ENUMERATED: address 1, configuration 1"); dnl();
     return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* HID: SET_IDLE (reports only on a change) and, on a boot interface, SET_PROTOCOL
+   boot (the fixed 8-byte keyboard / 3-byte mouse reports) for every HID interface */
+static int hid_setup(uint8_t addr)
+{
+    int bad = 0;
+    for (uint32_t k = 0; k < hid_n; k++) {
+        uint8_t set_idle[8]  = { 0x21, 0x0A, 0x00, 0x00, hid_if[k], 0, 0, 0 };
+        uint8_t set_proto[8] = { 0x21, 0x0B, 0x00, 0x00, hid_if[k], 0, 0, 0 };
+        int n = control_nodata(addr, set_idle);
+        dputs("HID interface "); dput_dec(hid_if[k]); dputs(" ep "); dput_hex(hid_ep[k] | 0x80, 2);
+        dputs(hid_proto[k] == 1 ? " keyboard" : hid_proto[k] == 2 ? " mouse" : " other");
+        dputs(" SET_IDLE"); dputs(n < 0 ? " failed" : " ok");
+        if (hid_sub[k] == 1) {
+            int m = control_nodata(addr, set_proto);
+            dputs(", SET_PROTOCOL boot"); dputs(m < 0 ? " failed" : " ok");
+            if (m < 0) bad++;
+        }
+        dnl();
+        if (n < 0) bad++;
+    }
+    return bad == (int)hid_n ? -1 : 0;                          /* (a consumer-control interface may STALL SET_IDLE: poll anyway) */
+}
+
+/* one IN on every HID endpoint: a report is printed, a NAK is silence */
+static void hid_poll(uint8_t addr)
+{
+    uint8_t rep[64];
+    for (uint32_t k = 0; k < hid_n; k++) {
+        int n = in_packet_n(addr, hid_ep[k], rep, hid_mps[k], &hid_tog[k], 1);
+        if (n <= 0) continue;
+        n_hid++;
+        dputs(hid_proto[k] == 1 ? "KBD   " : hid_proto[k] == 2 ? "MOUSE " : "HID   ");
+        dputs("if "); dput_dec(hid_if[k]); dputs(": "); dput_bytes(rep, (uint32_t)n);
+        if (hid_proto[k] == 1 && n >= 3) {
+            static const char *const mods[8] = { "LCtrl", "LShift", "LAlt", "LGui", "RCtrl", "RShift", "RAlt", "RGui" };
+            dputs("  ");
+            for (int b = 0; b < 8; b++) if (rep[0] & (1 << b)) { dputs(mods[b]); debug_uart_putc(' '); }
+            for (int i = 2; i < n; i++) {
+                uint8_t key = rep[i];
+                if (!key) continue;
+                if (key >= 0x04 && key <= 0x1D) { debug_uart_putc('\''); debug_uart_putc((char)('a' + key - 0x04)); debug_uart_putc('\''); }
+                else if (key >= 0x1E && key <= 0x26) { debug_uart_putc('\''); debug_uart_putc((char)('1' + key - 0x1E)); debug_uart_putc('\''); }
+                else if (key == 0x27) dputs("'0'");
+                else if (key == 0x28) dputs("Enter");
+                else if (key == 0x29) dputs("Esc");
+                else if (key == 0x2A) dputs("Backspace");
+                else if (key == 0x2B) dputs("Tab");
+                else if (key == 0x2C) dputs("Space");
+                else { dputs("key "); dput_hex(key, 2); }
+                debug_uart_putc(' ');
+            }
+            if (!rep[0] && !rep[2]) dputs("  (released)");
+        } else if (hid_proto[k] == 2 && n >= 3) {
+            dputs("  buttons");
+            if (rep[0] & 1) dputs(" L");
+            if (rep[0] & 2) dputs(" R");
+            if (rep[0] & 4) dputs(" M");
+            if (!(rep[0] & 7)) dputs(" none");
+            dputs(" dx "); if (rep[1] & 0x80) { debug_uart_putc('-'); dput_dec(256u - rep[1]); } else dput_dec(rep[1]);
+            dputs(" dy "); if (rep[2] & 0x80) { debug_uart_putc('-'); dput_dec(256u - rep[2]); } else dput_dec(rep[2]);
+            if (n >= 4) { dputs(" wheel "); if (rep[3] & 0x80) { debug_uart_putc('-'); dput_dec(256u - rep[3]); } else dput_dec(rep[3]); }
+        }
+        dnl();
+    }
 }
 
 /* FTDI SIO vendor requests: reset, 115200 8N1, no flow control, DTR/RTS on, 2 ms latency */
@@ -745,6 +872,7 @@ static void reset_session(void)
     ep_in = ep_out = 0;
     dev_vid = dev_pid = 0;
     dev_class = 0;
+    hid_n = 0; n_hid = 0;
     frame = 0;
     bot_tag = 1;
 }
@@ -753,7 +881,7 @@ int main(void)
 {
     uint32_t v, dp, dm, t_stat;
 
-    dputs("USBHOST_FS START clk "); dput_dec(CLK_MHZ); dputs(" MHz, "); dput_dec(BIT_CLOCKS); dputs(" clocks per bit"); dnl();
+    dputs(PROGRAM_NAME " START clk "); dput_dec(CLK_MHZ); dputs(" MHz, "); dput_dec(BIT_CLOCKS); dputs(" clocks per bit"); dnl();
     v = usb_setup();
     dputs(v == 0 ? "chroma loaded" : "chroma load errors");
     dnl();
@@ -762,12 +890,21 @@ int main(void)
         reset_session();
         while (1) {
             line_state(&dp, &dm);
+#ifdef USB_LS
+            if (dm && !dp) break;
+            dputs(dp ? "a FULL-SPEED device is attached (D+ high): use usbhost_fs" : "no device (D+ and D- low)"); dnl();
+#else
             if (dp && !dm) break;
-            dputs(dm ? "a LOW-SPEED device is attached (D- high): not supported" : "no device (D+ and D- low)"); dnl();
+            dputs(dm ? "a LOW-SPEED device is attached (D- high): use usbhost_ls" : "no device (D+ and D- low)"); dnl();
+#endif
             uint32_t t0 = read_cycle();
             while (elapsed(t0) < 1000 * MS_CYCLES) ;
         }
+#ifdef USB_LS
+        dputs("low-speed device attached (D- high), session "); dput_dec(session); dnl();
+#else
         dputs("full-speed device attached (D+ high), session "); dput_dec(session); dnl();
+#endif
         {
             uint32_t t0 = read_cycle();
             while (elapsed(t0) < 100 * MS_CYCLES) ;            /* debounce / power up */
@@ -781,12 +918,23 @@ int main(void)
             wait_ms(50);
             mass_storage(1);
             stats();
-        } else if (ok && !ftdi) { dputs("not an FTDI serial or mass-storage device: enumeration only"); dnl(); }
+        }
+        bool hid = ok && !ftdi && hid_n > 0;
+        if (hid) {
+            wait_ms(20);
+            hid = hid_setup(1) == 0;
+            if (hid) { dputs("HID: polling "); dput_dec(hid_n); dputs(" interrupt endpoint(s) every 8 ms; type or move"); dnl(); }
+        }
+        if (ok && !ftdi && !hid && dev_class != 0x08) { dputs("not an FTDI serial, mass-storage or HID device: enumeration only"); dnl(); }
 
         t_stat = read_cycle();
-        uint32_t t_loop = read_cycle(), t_line = read_cycle(), seq = 0, low = 0;
+        uint32_t t_loop = read_cycle(), t_line = read_cycle(), t_hid = read_cycle(), seq = 0, low = 0;
         while (1) {
             if (ok) sof_tick();                                 /* keep the device out of suspend */
+            if (hid && elapsed(t_hid) >= 8 * MS_CYCLES) {
+                t_hid = read_cycle();
+                hid_poll(1);
+            }
             if (ftdi && elapsed(t_loop) >= 1000 * MS_CYCLES) {
                 t_loop = read_cycle();
                 seq++;

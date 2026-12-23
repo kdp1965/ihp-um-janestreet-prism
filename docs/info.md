@@ -766,7 +766,16 @@ word, into an SRAM until the buffer is full: 1024 entries on one SRAM,
 other shard's SRAM so a chroma streaming from its own SRAM FIFO can be
 traced while it does so.  Triggers: at once; in a given state; that state
 taking either jump; or an edge (rising, falling, either) on any of the 32
-inputs.  Entry 0 is the trigger cycle.  Arm with TRACE_CTRL = 1 (the traced
+inputs.  A second condition (TRACE_CFG[15]) is ANDed with the first, or ORed
+with TRACE_CFG[21]: in a state, that state jumping, an input high or low,
+or an edge on it (TRACE_CFG[29:27] with the state or input in [26:22]), so
+"in state X while input Y is high" or "state X or state Z" are triggers too.
+Entry 0 is the trigger cycle.  Every clock is recorded, or with TRACE_CFG[7]
+(change-only) only the first clock of every state after the trigger entry,
+and with [13] every clock the selected input [20:16] changed as well: a
+buffer then holds a long stretch of execution (280 entries for 1594 clocks
+of the edge-counting test chroma) at the cost of the time between entries.
+Arm with TRACE_CTRL = 1 (the traced
 SRAM's FIFO is flushed), wait for done (or stop with 2), then read the
 entries as FIFO bytes through the window that reads that SRAM: while an
 SRAM holds a finished trace the window sees it as its SRAM FIFO in RX mode,
@@ -852,8 +861,8 @@ written a byte at a time.  Offsets are from 0x8000200.
 | +0x34 | CFG2: input slot selects, 4 bits each, inputs 16-19 in [15:0] and 28-31 in [31:16] |
 | +0x38 | CONST: K0 [7:0] .. K3 [31:24] |
 | +0x3C | CFG3: Manchester recoverer [9:0], counter mode [10], 32-bit FIFO access [11], sampler preset k [13:12], bit-stuff unit [14] enable / [15] transmit, edge-clocked sampler [28:16], SRAM FIFO replay [29], NRZI receive [30] / transmit [31] (USB full speed) |
-| +0x40 | PRELOAD2: timer 2 [23:0] period, [24] restart on entry into state [29:25], [30] one-shot |
-| +0x44 | TRACE_CFG (write-only): [0] enable, [1] both SRAMs, [6] other shard's SRAM, [3:2] trigger (0 now, 1 in state [12:8], 2 that state jumping, 3 an edge on input [20:16], [5:4] 0 rising 1 falling 2 either) |
+| +0x40 | PRELOAD2: timer 2 [23:0] period, [24] restart on entry into state [29:25], [30] one-shot, [31] USB low speed (the NRZI transmitter's J is D- high, the recoverer steps every fourth clock) |
+| +0x44 | TRACE_CFG (write-only): [0] enable, [1] both SRAMs, [6] other shard's SRAM, [3:2] trigger (0 now, 1 in state [12:8], 2 that state jumping, 3 an edge on input [20:16], [5:4] 0 rising 1 falling 2 either); [15] second condition ANDed ([21] ORed): [29:27] 0 in state [26:22], 1 input [26:22] high, 2 low, 3 rising, 4 falling, 5 either edge, 6 that state jumping; [7] change-only (the first clock of every state after the trigger), [13] also every change of input [20:16] |
 | +0x48 | TRACE_CTRL: write [0] arm, [1] stop; read [0] armed, [1] running, [2] done, [3] big, [4] active |
 | +0x4C | CONST_TAB: [0] enable, [1] add idx_load, [2] post, [7:4] idx_load, [10:8] add_to_idx, [19:16] index |
 | +0x50 | COMM_PINS: [2:0] window base (comm[base + 5:base]), [3k+6:3k+4] lane 0-5 for uo_out[k] |
@@ -938,7 +947,8 @@ the far end:
 | pio | 4-channel logic analyser and 2-lane waveform generator (multi-bit shift) |
 | usb_ls | USB low-speed device: NRZI, bit unstuffing, CRC-5 / CRC-16, DATA0 / DATA1 |
 | usb_fs | USB full-speed device on the NRZI front end: address match, two endpoints, CRC-16 check, ACK / NAK, 64-byte packets from the SRAM FIFO (nsh over CDC ACM on the test board) |
-| usb_fs_host | USB full-speed host on the same front end: tokens and DATA from FIFO B, the device's answer into FIFO A with the CRC checked and ACKed, timeout, forced-SE0 bus reset; enumerates an FTDI cable and a thumb drive |
+| usb_fs_host | USB full-speed host on the same front end: tokens and DATA from FIFO B, the device's answer into FIFO A with the CRC checked and ACKed, timeout, forced-SE0 bus reset; enumerates an FTDI cable, a thumb drive and a wireless keyboard / mouse dongle (HID reports polled) |
+| usb_ls_host | the same packet engine for a low-speed device (1.5 Mb/s, 40 clocks a bit): PRELOAD2[31] swaps the line-code units' polarity and slows the recoverer by four; the chroma reads D- for the J after an EOP |
 | eth_tx | 10BASE-T transmitter from the SRAM FIFO, CRC-32 FCS, link pulses on timer 2 |
 | eth_rx | 10BASE-T receiver on the Manchester recoverer, FCS checked by crc_ok |
 | uart_rx | 8N1 receiver on the periodic bit clock, re-phased mid-bit by the sampler; CRC-8 over the data |
