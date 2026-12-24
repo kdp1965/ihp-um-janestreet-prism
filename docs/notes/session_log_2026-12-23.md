@@ -382,3 +382,29 @@ never used tinyqv32_shard.cfg (a 32-state table, bank_rows takes the lowest 16).
 pattern rule into output/ (the old one targeted ./%.lst so it rebuilt everything every time), per-chroma CFG_x hook,
 make check (scratch recompile + diff), YOSYS_DIR falls back to ~/Documents/Other/TinyTapeout/TinyQV/yosys-prism;
 tinyqv.cfg, tinyqv16.cfg, tinyqv_lut3.cfg, tinyqv32_shard.cfg deleted (nothing referenced them).  Not committed.
+
+## PUSHED (2026-12-24 15:10 UTC, user: "Commit, merge to main and promote / push as the submission candidate")
+
+cnt-paths 34fde74 (the notes move + chromas/Makefile) fast-forwarded into main and pushed over HTTPS:
+GitHub main 0189793 -> 34fde74 = SUBMISSION CANDIDATE (local_build = rs2).  Workflows gds 51611757434,
+test 51611757374, docs 51611757369 started on the push.
+
+## Precheck FAIL on 34fde74 -> rs2_fix (2026-12-24 15:30-16:xx UTC)
+
+CI gds run 51611757434: everything green except the pin check: "Port VGND has too small width ... 1.05 < 2.1 um".
+Cause: pdngen's channel repair beside the right-edge SRAM stack = a 1.05 um VGND stripe at x 1719.84 (two
+partial segments, step 25), the only feed of the VGND rail stubs in the 8.68 um keep-out strip east of the
+SRAMs; odb_stripes.py tidy() merged them to full height (+40 via stacks), Magic exported a 1.05 um PORT.
+latch4_usb (SRAMs left) had none.  Try 1: removed stripe + 337 via shapes -> PSM-0069 VGND disconnected
+(the stubs!).  Try 2: widened the swire box only -> LEF still 1.05 (Magic takes PORT geometry from the DEF
+PINS boxes).  Try 3 (running): tools/fix_rs2_stripe.py widens stripe AND pin box to 2.1 um (1718.90-1721.00,
+0.34 um from the VPWR at 1717.51; Mn.e wide-metal space 0.24; no signal Metal4 east of 1712.6 in the DEF) on
+the step-59 ODB; runs/rs2_fix_in/state.json = 62-checker-wirelength state_out with odb/def swapped; flow
+--from OpenROAD.FillInsertion.  tt/precheck pin_check.py runs locally with ../ihp-um-janestreet-prism/.venv-tt
+python (gdstk): reproduces the CI error on the old LEF.  odb_stripes.py: tidy() widens a sub-grid-width
+partial stripe to the grid width (narrowest full-height box = 2.1) before extension, pushed 0.30 um off
+neighbouring stripes; tested on rs2's step-25 ODB -> 2.10 um at 1718.86-1720.96; pin-box counter fixed.
+rs2_fix (try 3) SIGNED OFF 16:08 UTC: every metric identical to rs2 (DRC/LVS/antenna/KLayout 0, typ +0.595, hold
++0.068, IR drop 0.25 mV), nl/pnl byte-identical, LEF differs only in the VGND rect (1718.90-1721.00, 2.1 um) and
+the OBS blanket around it; tt/precheck pin_check passes on the new LEF+GDS locally.  PROMOTED: local_build <-
+runs/rs2_fix/final; pushed as the corrected candidate.

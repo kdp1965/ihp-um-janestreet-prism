@@ -390,11 +390,51 @@ def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin
         for p in pboxes:
             pgroups.setdefault(xkey(p), []).append(p)
         dropped = extended = pins_dropped = orphans = 0
+        # the tile grid's stripe width: the narrowest full-height box of this
+        # net (the SRAM column stripes are wider; the Tiny Tapeout pin check
+        # wants every power port at least as wide as the grid's 2.1 um)
+        grid_w = min((b.xMax() - b.xMin() for b in boxes if is_full(b)), default=0)
         for k, sb in sorted(groups.items()):
             x0 = min(b.xMin() for b in sb)
             x1 = max(b.xMax() for b in sb)
             cx = (x0 + x1) // 2
             full = [b for b in sb if is_full(b)]
+            if not full and grid_w and (x1 - x0) < grid_w - int(0.01 * dbu):
+                # pdngen's channel repair beside a macro can be narrower than
+                # the grid's stripes (runs/rs2: a 1.05 um VGND stripe in the
+                # 8.68 um strip between the right-edge SRAM's keep-out and the
+                # core edge, the only feed of that strip's rail stubs).
+                # Extended to full height as drawn it becomes a power PORT rect
+                # the Tiny Tapeout pin check rejects (< 2.1 um); dropped, the
+                # stubs it feeds float (PSM-0069).  So it is widened to the
+                # grid width first, centred, pushed off any full-height power
+                # stripe closer than the wide-metal spacing (Mn.e 0.24 um) and
+                # kept inside the core; the via stacks already on it stay.
+                w = grid_w
+                gap = int(0.30 * dbu)
+                nx0 = cx - w // 2
+                nx1 = nx0 + w
+                others = [(ob.xMin(), ob.xMax())
+                          for nn in ("VPWR", "VGND") for sw2 in block.findNet(nn).getSWires() for ob in sw2.getWires()
+                          if ob.getTechLayer() is not None and ob.getTechLayer().getName() == layer and is_full(ob)]
+                for ox0, ox1 in sorted(others):
+                    if ox1 + gap > nx0 and ox0 - gap < nx1:
+                        if ox1 <= cx:
+                            nx0 = ox1 + gap
+                            nx1 = nx0 + w
+                        else:
+                            nx1 = ox0 - gap
+                            nx0 = nx1 - w
+                if nx0 < core.xMin() or nx1 > core.xMax() or nx0 > x0 or nx1 < x1 \
+                        or any(ox1 + gap > nx0 and ox0 - gap < nx1 for ox0, ox1 in others):
+                    print(f"[WARNING] {net_name}: partial-height stripe at x={cx/dbu:.2f} um is {(x1 - x0)/dbu:.2f} um "
+                          f"wide against the grid's {grid_w/dbu:.2f} and cannot be widened in place; left as pdngen "
+                          "drew it (the Tiny Tapeout pin check rejects a power port under 2.1 um)")
+                    continue
+                print(f"[INFO] {net_name}: partial-height stripe at x={cx/dbu:.2f} um widened from {(x1 - x0)/dbu:.2f} "
+                      f"to {w/dbu:.2f} um ({nx0/dbu:.2f}-{nx1/dbu:.2f}) before its extension to full height")
+                x0, x1 = nx0, nx1
+                cx = (x0 + x1) // 2
             if full:
                 keep = max(full, key=lambda b: b.yMax() - b.yMin())
                 for b in sb:
@@ -433,11 +473,11 @@ def extend(reader, layer, sram_layer, clearance_um, stack_pitch, pin_face_margin
                 print(f"[INFO] {net_name}: {len(sb)} partial-height segments at x={cx/dbu:.2f} um replaced by one "
                       f"full-height stripe (+{new_vias} rail via stacks)")
             if bpin is not None:
-                for p in pgroups.pop(k, []):
+                old = pgroups.pop(k, []) + pgroups.pop(xkey(keep), []) if xkey(keep) != k else pgroups.pop(k, [])
+                for p in old:
                     odb.dbBox_destroy(p)
-                    pins_dropped += 1
                 odb.dbBox_create(bpin, m, keep.xMin(), keep.yMin(), keep.xMax(), keep.yMax())
-                pins_dropped -= 1
+                pins_dropped += max(0, len(old) - 1)
         for k, ps in pgroups.items():           # pin boxes with no stripe under them
             for p in ps:
                 odb.dbBox_destroy(p)

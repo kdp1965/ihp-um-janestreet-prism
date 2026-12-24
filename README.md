@@ -369,7 +369,7 @@ chroma; the others cover what has been taken further so far.
 | **3. Firmware tests** | TinyQV programs running from simulated QSPI flash and PSRAM: the CFGMEM loader, the SDK calls, both DMA engines, Ethernet from and to memory, VGA from the frame buffer. | `test/programs/` |
 | **4. FPGA board** | The design on a Digilent Arty A7 with the real QSPI Pmod, running NuttX. | `fpga/arty_a7/`, [docs/chroma_verification_log.md](docs/chroma_verification_log.md) |
 
-Current state of the layout candidate (run `rs2`, LibreLane 3.1.0, the SRAMs stacked at the right edge):
+Current state of the layout candidate (run `rs2_fix`: `rs2`, LibreLane 3.1.0, the SRAMs stacked at the right edge, with its right-edge VGND stripe widened to 2.1 um after routing, see [docs/hardening.md](docs/hardening.md)):
 
 | Check | Result |
 | --- | --- |

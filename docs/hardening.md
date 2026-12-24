@@ -253,3 +253,21 @@ suite 8 / 8, PRISM suite 118 pass / 10 white-box skips / 0 fail.  The
 centred stack (rs4: GRT 22638) and the side-by-side pair along the bottom
 (rs3: GRT 10861) were killed at global routing: a stack away from an edge is
 a wall across the tile.
+
+The first push of this build (main 34fde74, 2026-12-24 15:10 UTC) failed the
+Tiny Tapeout precheck on one check, the pin check: "Port VGND has too small
+width: 1.05 < 2.1 um".  pdngen's channel repair beside the right-edge SRAM
+stack is a half-width VGND stripe at x = 1719.84 um in the 8.68 um strip
+between the SRAMs' keep-out and the core edge, the only feed of that strip's
+VGND rail stubs (54 via stacks of pdngen's, 40 of the stripe step's); the
+stripe step merged its two pieces into one full-height stripe, Magic's
+abstract exported it as a VGND PORT rect, and the check rejects a power port
+under 2.1 um (the latch4_usb build, SRAMs on the left, had no such stripe).
+Removing it disconnects the strip (PSM-0069 at the IR-drop report), so
+`rs2_fix` widens it to 2.1 um (x 1718.90-1721.00, 0.34 um from the tile's
+VPWR stripe at 1717.51, Mn.e wide-metal space 0.24) in the step-59 ODB,
+stripe and pin box both (`tools/fix_rs2_stripe.py`), and continues the flow
+from fill insertion, so placement and routing are rs2's.  `odb_stripes.py`
+now widens such a sub-width channel-repair stripe to the grid's width
+itself before extending it (tested on rs2's post-pdngen database: 2.10 um at
+1718.86-1720.96).
