@@ -1,0 +1,13 @@
+<testsuites name="results">
+  <testsuite name="all" package="all">
+    <property name="random_seed" value="1798146124" />
+    <testcase name="test_start" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="19" time="47.12903690338135" sim_time_ns="1266840.992" ratio_time="26880.264805689432" />
+    <testcase name="test_timer" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="204" time="1.5704858303070068" sim_time_ns="23490.727999999886" ratio_time="14957.618557696758" />
+    <testcase name="test_csr" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="258" time="0.14953327178955078" sim_time_ns="4474.821999999927" ratio_time="29925.25975287744" />
+    <testcase name="test_debug_reg" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="281" time="0.2502279281616211" sim_time_ns="7008.054000000004" ratio_time="28006.6819538766" />
+    <testcase name="test_load_bug" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="314" time="0.3220491409301758" sim_time_ns="9207.966000000015" ratio_time="28591.804261314315" />
+    <testcase name="test_load_throughput" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="349" time="1.84505295753479" sim_time_ns="50472.98200000008" ratio_time="27355.844608079962" />
+    <testcase name="test_random_alu" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="617" time="131.45196890830994" sim_time_ns="1781087.0880000002" ratio_time="13549.33747125796" />
+    <testcase name="test_random" classname="test" file="/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/test.py" lineno="912" time="318.8384029865265" sim_time_ns="5715863.023999999" ratio_time="17927.147327486586" />
+  </testsuite>
+</testsuites>

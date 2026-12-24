@@ -1,0 +1,107 @@
+rm -f results.xml
+"make" -f test_basic.mk results.xml
+make[1]: Entering directory '/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test'
+mkdir -p sim_build/gl
+/usr/local/bin/iverilog -o sim_build/gl/sim.vvp -D COCOTB_SIM=1 -s tb -g2012 -DGL_TEST -DFUNCTIONAL -DSIM -DUNIT_DELAY=#1 -f sim_build/gl/cmds.f -s cocotb_iverilog_dump  /Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/sg13cmos5l_io.v /Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/gate_level_netlist.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/../macros/CFGMEM_IHP16/CFGMEM_IHP16.nl.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/../macros/CFGMEM_IHP_LEFT16/CFGMEM_IHP_LEFT16.nl.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/../macros/CFGMEM_IHP_LEFT16_SRAM/CFGMEM_IHP_LEFT16_SRAM.nl.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/ihp_sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/ihp_sram/RM_IHPSG13_1P_2048x32_c2_bm_bist.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/ihp_sram/RM_IHPSG13_1P_1024x32_c2_bm_bist.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/ihp_sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v /Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/tb.v sim_build/gl/cocotb_iverilog_dump.v
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1653: sorry: ifnone with an edge-sensitive path is not supported.
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1658: sorry: ifnone with an edge-sensitive path is not supported.
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1702: sorry: ifnone with an edge-sensitive path is not supported.
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1706: sorry: ifnone with an edge-sensitive path is not supported.
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1746: sorry: ifnone with an edge-sensitive path is not supported.
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1750: sorry: ifnone with an edge-sensitive path is not supported.
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1790: sorry: ifnone with an edge-sensitive path is not supported.
+/Users/Ken2/projects/fossi/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v:1831: sorry: ifnone with an edge-sensitive path is not supported.
+rm -f results.xml
+MODULE=test TESTCASE= TOPLEVEL=tb TOPLEVEL_LANG=verilog \
+         /usr/local/bin/vvp -M /usr/local/lib/python3.11/site-packages/cocotb/libs -m libcocotbvpi_icarus   sim_build/gl/sim.vvp -fst 
+     -.--ns INFO     gpi                                ..mbed/gpi_embed.cpp:81   in set_program_name_in_venv        Did not detect Python virtual environment. Using system-wide Python interpreter
+     -.--ns INFO     gpi                                ../gpi/GpiCommon.cpp:101  in gpi_print_registered_impl       VPI registered
+     0.00ns INFO     cocotb                             Running on Icarus Verilog version 13.0 (stable)
+     0.00ns INFO     cocotb                             Running tests with cocotb v1.9.2 from /usr/local/opt/python@3.11/Frameworks/Python.framework/Versions/3.11/lib/python3.11/site-packages/cocotb
+     0.00ns INFO     cocotb                             Seeding Python random module with 1798146124
+     0.00ns INFO     cocotb.regression                  Found test test.test_start
+     0.00ns INFO     cocotb.regression                  Found test test.test_timer
+     0.00ns INFO     cocotb.regression                  Found test test.test_csr
+     0.00ns INFO     cocotb.regression                  Found test test.test_debug_reg
+     0.00ns INFO     cocotb.regression                  Found test test.test_load_bug
+     0.00ns INFO     cocotb.regression                  Found test test.test_load_throughput
+     0.00ns INFO     cocotb.regression                  Found test test.test_random_alu
+     0.00ns INFO     cocotb.regression                  Found test test.test_random
+     0.00ns INFO     cocotb.regression                  running test_start (1/8)
+     0.00ns INFO     cocotb.tb                          Start
+     0.00ns INFO     cocotb.tb                          Reset, latency 1
+1266840.99ns INFO     cocotb.regression                  test_start passed
+1266840.99ns INFO     cocotb.regression                  running test_timer (2/8)
+1266840.99ns INFO     cocotb.tb                          Start
+1267340.99ns INFO     cocotb.tb                          Reset, latency 1
+1290331.72ns INFO     cocotb.regression                  test_timer passed
+1290331.72ns INFO     cocotb.regression                  running test_csr (3/8)
+1290331.72ns INFO     cocotb.tb                          Start
+1290331.72ns INFO     cocotb.tb                          Reset, latency 1
+1294806.54ns INFO     cocotb.regression                  test_csr passed
+1294806.54ns INFO     cocotb.regression                  running test_debug_reg (4/8)
+1294806.54ns INFO     cocotb.tb                          Start
+1294806.54ns INFO     cocotb.tb                          Reset, latency 1
+1301814.60ns INFO     cocotb.regression                  test_debug_reg passed
+1301814.60ns INFO     cocotb.regression                  running test_load_bug (5/8)
+1301814.60ns INFO     cocotb.tb                          Start
+1301814.60ns INFO     cocotb.tb                          Reset, latency 1
+1311022.56ns INFO     cocotb.regression                  test_load_bug passed
+1311022.56ns INFO     cocotb.regression                  running test_load_throughput (6/8)
+1311022.56ns INFO     cocotb.tb                          Start
+1311022.56ns INFO     cocotb.tb                          Reset, latency 1
+1361495.54ns INFO     cocotb.regression                  test_load_throughput passed
+1361495.54ns INFO     cocotb.regression                  running test_random_alu (7/8)
+1361495.54ns INFO     cocotb.tb                          Start
+1361495.54ns INFO     cocotb.tb                          Reset, latency 1
+1362103.85ns INFO     cocotb.tb                          Running test with seed 2583710062
+1449183.70ns INFO     cocotb.tb                          Running test with seed 2583710063
+1538646.79ns INFO     cocotb.tb                          Running test with seed 2583710064
+1627443.24ns INFO     cocotb.tb                          Running test with seed 2583710065
+1715173.06ns INFO     cocotb.tb                          Running test with seed 2583710066
+1801836.26ns INFO     cocotb.tb                          Running test with seed 2583710067
+1891032.70ns INFO     cocotb.tb                          Running test with seed 2583710068
+1979545.82ns INFO     cocotb.tb                          Running test with seed 2583710069
+2067558.97ns INFO     cocotb.tb                          Running test with seed 2583710070
+2155955.43ns INFO     cocotb.tb                          Running test with seed 2583710071
+2245151.86ns INFO     cocotb.tb                          Running test with seed 2583710072
+2335014.94ns INFO     cocotb.tb                          Running test with seed 2583710073
+2425811.30ns INFO     cocotb.tb                          Running test with seed 2583710074
+2515541.05ns INFO     cocotb.tb                          Running test with seed 2583710075
+2605270.79ns INFO     cocotb.tb                          Running test with seed 2583710076
+2693933.91ns INFO     cocotb.tb                          Running test with seed 2583710077
+2783663.65ns INFO     cocotb.tb                          Running test with seed 2583710078
+2873260.07ns INFO     cocotb.tb                          Running test with seed 2583710079
+2962189.85ns INFO     cocotb.tb                          Running test with seed 2583710080
+3052986.21ns INFO     cocotb.tb                          Running test with seed 2583710081
+3142582.63ns INFO     cocotb.regression                  test_random_alu passed
+3142582.63ns INFO     cocotb.regression                  running test_random (8/8)
+3142582.63ns INFO     cocotb.tb                          Start
+3142582.63ns INFO     cocotb.tb                          Reset, latency 1
+3143190.94ns INFO     cocotb.tb                          Running test with seed 3529785702
+3853512.53ns INFO     cocotb.tb                          Running test with seed 3529785703
+4584483.29ns INFO     cocotb.tb                          Running test with seed 3529785704
+5327986.88ns INFO     cocotb.tb                          Running test with seed 3529785705
+6031358.74ns INFO     cocotb.tb                          Running test with seed 3529785706
+6761112.88ns INFO     cocotb.tb                          Running test with seed 3529785707
+7496833.46ns INFO     cocotb.tb                          Running test with seed 3529785708
+8165406.71ns INFO     cocotb.tb                          Running test with seed 3529785709
+8858445.66ns INFO     cocotb.regression                  test_random passed
+8858445.66ns INFO     cocotb.regression                  **************************************************************************************
+                                                         ** TEST                          STATUS  SIM TIME (ns)  REAL TIME (s)  RATIO (ns/s) **
+                                                         **************************************************************************************
+                                                         ** test.test_start                PASS     1266840.99          47.13      26880.26  **
+                                                         ** test.test_timer                PASS       23490.73           1.57      14957.62  **
+                                                         ** test.test_csr                  PASS        4474.82           0.15      29925.26  **
+                                                         ** test.test_debug_reg            PASS        7008.05           0.25      28006.68  **
+                                                         ** test.test_load_bug             PASS        9207.97           0.32      28591.80  **
+                                                         ** test.test_load_throughput      PASS       50472.98           1.85      27355.84  **
+                                                         ** test.test_random_alu           PASS     1781087.09         131.45      13549.34  **
+                                                         ** test.test_random               PASS     5715863.02         318.84      17927.15  **
+                                                         **************************************************************************************
+                                                         ** TESTS=8 PASS=8 FAIL=0 SKIP=0            8858445.66         501.59      17660.81  **
+                                                         **************************************************************************************
+                                                         
+FST info: dumpfile sim_build/gl/tb.fst opened for output.
+make[1]: Leaving directory '/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test'
+BASIC EXIT 0

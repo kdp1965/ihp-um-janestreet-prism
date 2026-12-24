@@ -42,20 +42,14 @@ jobs:
       - name: Run Tiny Tapeout Precheck
         uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
 
-  gl_test:
-    needs: gds
-    runs-on: ubuntu-24.04
-    steps:
-      - name: checkout repo
-        uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
-      # Still the fork: the stock gl_test@ttihp27a takes the PDK version from
-      # tt_submission/pdk.json, which custom_gds does not write (the precheck
-      # has its own per-PDK default), so it would install no PDK.
-      - name: GL test
-        uses: kdp1965/tt-gds-action/gl_test@ihp-cmos5l-fix
+  # No gl_test job.  The gate-level suite (basic + the 128-test PRISM suite on the
+  # netlist of the layout) takes about 4.5 hours locally and the RTL test workflow
+  # alone takes 2.5 hours on GitHub's runners, so the GitHub job never finished
+  # inside the 6-hour limit.  It is run locally instead (test/gate_level/run_gl.sh)
+  # and its logs and cocotb results are committed in test/gate_level/.  (When it
+  # was a job it needed the fork kdp1965/tt-gds-action/gl_test@ihp-cmos5l-fix: the
+  # stock gl_test@ttihp27a takes the PDK version from tt_submission/pdk.json, which
+  # custom_gds does not write.)
 
   # The GitHub Pages site.  The steps are the TT viewer action's
   # (TinyTapeout/tt-gds-action/viewer@ttihp27a) written out, minus its

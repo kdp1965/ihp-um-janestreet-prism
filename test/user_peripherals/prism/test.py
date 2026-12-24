@@ -294,7 +294,7 @@ async def test_sdplot_adc(dut):
 
 
 # ---- MFM floppy: flux capture, playback, hardware decoder (2026-12-23; SIM_BUILD=sim_build/mfm) ----
-from user_peripherals.prism.mfm_tests import MfmFluxTest, MfmLoopTest, MfmDecTest, MfmRealTest
+from user_peripherals.prism.mfm_tests import MfmFluxTest, MfmLoopTest, MfmDecTest, MfmRealTest, HAVE_REAL
 
 @cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_mfm_flux(dut):
@@ -308,7 +308,7 @@ async def test_mfm_loop(dut):
 async def test_mfm_dec(dut):
     await run(dut, MfmDecTest)
 
-@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
+@cocotb.test(skip=GATE_LEVEL or not HAVE_REAL)   # white-box; needs the real captures under test/mfm_flux
 async def test_mfm_real(dut):
     await run(dut, MfmRealTest)
 

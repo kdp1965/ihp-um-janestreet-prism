@@ -174,6 +174,16 @@ def check_sector(log, recs, data=None, c=0, h=0, r=1, label=""):
     return i, d
 
 
+def have_real(spec):
+    ''' The real flux captures are not in the repository (dumps of copyrighted
+        disks; the READMEs under test/mfm_flux say where each came from), so
+        the parts of the tests that use them run only where they are present. '''
+    kind, path, hdr = spec
+    return os.path.exists(path) and (hdr is None or os.path.exists(hdr))
+
+HAVE_REAL = have_real(REAL_HD) and have_real(REAL_DD)
+NO_REAL = "skipped: the real flux captures are not present under test/mfm_flux (not in the repository)"
+
 def load_real(spec):
     kind, path, hdr = spec
     clocks, idx, sck = mfm.load_real_track(kind, path, hdr)
@@ -386,6 +396,10 @@ class MfmLoopTest(PrismTest):
             await bench.disable()
             return
         # 2. a sector cut from a real DD disk (Atari ST, SCP), the host topping the FIFO up while it plays
+        if not have_real(REAL_DD):
+            self.log("real DD sector: " + NO_REAL)
+            await bench.disable()
+            return
         clocks_all, idx, cell = load_real(REAL_DD)
         rev = clocks_all[idx[1]:idx[2]]
         cut, first = mfm.sector_cut(rev, cell, 0)
@@ -532,6 +546,10 @@ class MfmDecTest(PrismTest):
         check_sector(self.log, recs, data, c=1, h=1, r=10, label="hardware bytes")
 
         # 3. the real HD disk: index to the end of sector 2
+        if not have_real(REAL_HD):
+            self.log("real HD disk: " + NO_REAL)
+            await bench.disable()
+            return
         clocks_all, idx, cell = load_real(REAL_HD)
         assert cell == mfm.CELL_HD
         rev = clocks_all[idx[1]:idx[2]]
@@ -572,6 +590,9 @@ class MfmRealTest(PrismTest):
 
     async def run(self):
         tqv, bench, dut = self.tqv, self.bench, self.dut
+        if not HAVE_REAL:                       # (TESTCASE= runs a test even when its skip= is set)
+            self.log("real disks: " + NO_REAL)
+            return
         await setup_flux(tqv)
         await bench.load_chroma(chroma_mfm_flux, chroma_mfm_flux_ctrlReg | CFG_FIFO_SRAM, chroma_mfm_flux_pinmuxReg)
         mon = self.start(PushMon(dut, 0))
