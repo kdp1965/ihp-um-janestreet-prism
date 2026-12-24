@@ -228,6 +228,9 @@ CFG_COMM_LOAD_K = 1 << 30   # OUT_COMM_LOAD loads K[{out20, out18}] from CONST
 CFG_MSHIFT_EN   = 1 << 2    # comm shifts {out20, out18} + 1 bits per OUT_SHIFT (PIO-like)
 CFG_SHIFT_DIR_LSB = 1 << 9  # shifter LSB first
 CFG_FIFO_SRAM   = 1 << 31   # this shard's FIFO is its SRAM FIFO
+CFG_COMM_ROM    = 1 << 3    # OUT_COMM_LOAD + OUT_K_SEL1: comm <= IMA step ROM [count2] byte OUT_K_SEL0 (2026-12-23)
+CFG_COUNT1_COMM = 1 << 4    # OUT_COUNT1_CLEAR_LOAD loads count1 from comm (OUT_K_SEL0: shifted in as the low byte)
+CFG_CNT_ACC8    = 1 << 5    # counter mode: adds wrap at 8 bits, crc_ok = the carry of the last add
 FLAG_CRC_OK     = 1 << 10   # FLAGS: CRC value == CRC_EXPECTED
 FLAG_SMP_PENDING = 1 << 11  # FLAGS: sampler edge not yet consumed by the FSM (OUT_SHIFT / OUT_LATCH)
 FLAG_COUNT3     = 1 << 12   # FLAGS: count3 >= its limit (input 29's slot default too)

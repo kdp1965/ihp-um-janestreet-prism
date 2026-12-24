@@ -5,8 +5,10 @@
 //
 //   count1      24/32-bit counter / shift register (count down with saturate
 //               at 0, or count up with roll-over at preload or at the natural
-//               maximum), loadable from the 32-bit preload, clearable, shifts
-//               left (MSB first) or right (LSB first)
+//               maximum), loadable from the 32-bit preload (or, with CFG0[4],
+//               from comm: zero-extended, or with OUT_K_SEL0 shifted in as the
+//               low byte so a FIFO stream assembles any width), clearable,
+//               shifts left (MSB first) or right (LSB first)
 //   shift_count 5-bit count of wide shifts, wraps at 24/32; a load can set
 //               it to 1 (the first bit is already on the pin)
 //   comm        8-bit shift register (full duplex serial byte), loadable from
@@ -45,6 +47,7 @@ module prism_datapath
     input  wire        o_fifo_pop,        // OUT_FIFO_WR_RD in TX mode: comm <= FIFO head
     input  wire  [7:0] fifo_data,         // FIFO head
     input  wire        o_load_crc,        // OUT_LOAD_CRC: selected shifter <= CRC value
+    input  wire        o_export,          // counter mode export (OUT_LOAD_CRC + OUT_CRC_UPDATE): comm <= crc_byte, whatever shift_wide
     input  wire [31:0] crc_data,          // CRC value (with xor_out applied), wide shifter load
     input  wire  [7:0] crc_byte,          // next CRC byte for the 8-bit shifter
     input  wire  [7:0] comm_load_data,    // OUT_COMM_LOAD value (preload[7:0] or a constant)
@@ -102,6 +105,7 @@ module prism_datapath
     localparam CFG_SHIFT_LOAD_ONE = 16;   // wide load sets shift_count to 1
     localparam CFG_COMM_LOAD_ONE  = 17;   // comm load sets comm_count to 1
     localparam CFG_MSHIFT_EN      = 2;    // comm shifts shift_n1 + 1 bits at a time (PIO-like)
+    localparam CFG_C1_COMM        = 4;    // OUT_COUNT1_CLEAR_LOAD loads count1 from comm (OUT_K_SEL0: byte shift-in)
 
     wire clr_not_load   = cfg[CFG_CLR_NOT_LOAD];
     wire shift_en       = cfg[CFG_SHIFT_EN];
@@ -135,6 +139,10 @@ module prism_datapath
     wire        shift_wide_en = o_shift & shift_en &  shift_wide;
     wire        shift_comm_en = o_shift & shift_en & ~shift_wide;
     wire        count1_at_top = wrap_preload ? (count1 == preload_m) : (count1 == mask);
+    // count1 load value: PRELOAD, or comm (CFG0[4]): a byte, or shifted in
+    // below the low three bytes (OUT_K_SEL0) so two loads make a 16-bit value
+    wire [31:0] load_val    = !cfg[CFG_C1_COMM] ? preload_m :
+                              shift_n1[0]       ? {count1[23:0], comm} : {24'h0, comm};
 
     wire [31:0] count1_shl = count32 ? {count1[30:0], shift_in} : {8'h0, count1[22:0], shift_in};
     wire [31:0] count1_shr = count32 ? {shift_in, count1[31:1]} : {8'h0, shift_in, count1[23:1]};
@@ -164,7 +172,7 @@ module prism_datapath
         begin
             if (o_count1_clrload)
             begin
-                count1      <= clr_not_load ? 32'h0 : preload_m;
+                count1      <= clr_not_load ? 32'h0 : (load_val & mask);
                 count1_wrap <= 1'b0;
                 if (shift_wide)
                     shift_count <= shift_load_one ? 5'd1 : 5'd0;
@@ -235,9 +243,10 @@ module prism_datapath
                 comm       <= fifo_data;
                 comm_count <= load_cnt;
             end
-            else if (o_load_crc && !shift_wide)
+            else if ((o_load_crc && !shift_wide) || o_export)
             begin
                 // Transmit the checksum: load the 8-bit shifter from the CRC
+                // (or, in counter mode, a byte of the count)
                 comm       <= crc_byte;
                 comm_count <= load_cnt;
             end

@@ -32,6 +32,7 @@ from user_peripherals.prism.chroma_usb_fs_host import *
 from user_peripherals.prism.chroma_eth_tx import *
 from user_peripherals.prism.chroma_eth_rx import *
 from user_peripherals.prism.chroma_counter import *
+from user_peripherals.prism.chroma_cnt_paths import *
 from user_peripherals.prism.chroma_count3 import *
 from user_peripherals.prism.chroma_can_rx import *
 from user_peripherals.prism.chroma_can_tx import *
@@ -5196,3 +5197,898 @@ class UsbLsHostTest(UsbFsHostTest):
 
     def preload2(self, nbit):
         return (nbit - 1) | (1 << 31)                                         # 40 clocks a bit, low speed
+
+
+IMA_STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73,
+            80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494,
+            544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499,
+            2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
+            12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767]
+
+
+class CntPathsTest(PrismTest):
+    ''' The counter paths of 2026-12-23 (counter mode, CFG3[10]): count1
+        loaded from comm (CFG0[4], two FIFO bytes make 16 bits), the count
+        += / -= count1 in one clock (OUT_CRC_CLEAR with UPDATE / LOAD_CRC),
+        the count exported a byte at a time into comm and the FIFO
+        (OUT_LOAD_CRC with OUT_CRC_UPDATE, byte by the K_SEL bits), the IMA
+        step ROM read at count2 into comm (CFG0[3]), and the 8-bit accumulator
+        with its carry on crc_ok (CFG0[5]).  Every round pops two bytes from
+        FIFO B, adds or subtracts them, pushes the count's four bytes and the
+        ROM entry's two into FIFO A and steps count2; a Python model of the
+        count, the carry and the table checks each round. '''
+    name = "counter paths: count1 <= comm, count +/- count1, count -> FIFO, step ROM, acc8 carry"
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        await tqv.write_byte_reg(REG_HOST, 0x00)
+        await tqv.write_word_reg(REG_CFG1, 8 << 4)                  # in_prev1 <- host_in[0]
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN)
+        await bench.load_chroma(chroma_cnt_paths, chroma_cnt_paths_ctrlReg, chroma_cnt_paths_pinmuxReg)
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)   # FIFO B: host writes
+        await self.clocks(20)
+
+        m = {"v": 0, "host0": 0, "acc8": False, "carry": 0, "cmp": 0, "idx": 0}
+
+        async def preset(v):
+            await tqv.write_word_reg(REG_CRC, v)
+            m["v"] = v
+            m["carry"] = 0
+
+        async def compare(c):
+            await tqv.write_word_reg(REG_CRC_EXP, c)
+            m["cmp"] = c
+
+        async def index(i):
+            await tqv.write_byte_reg(REG_COUNT2, i)
+            m["idx"] = i
+
+        async def round(x, sub):
+            ''' one round: count1 <= x (two bytes), count +/- x, six bytes out '''
+            await tqv.write_byte_reg(REG_HOST, (0x02 if sub else 0x00) | m["host0"])
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, (x >> 8) & 0xFF)
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, x & 0xFF)
+            await tqv.write_byte_reg(REG_TOGGLE, 0x00)
+            m["host0"] ^= 1
+            op = -x if sub else x
+            if m["acc8"]:
+                s = (m["v"] & 0xFF) + (op & 0xFF)
+                m["v"] = s & 0xFF
+                m["carry"] = (s >> 8) & 1
+            else:
+                m["v"] = (m["v"] + op) & 0xFFFFFFFF
+            await self.clocks(60)
+            st = await tqv.read_word_reg(REG_FIFO_ST)
+            assert fifo_count(st) == 6, f"FIFO A holds {fifo_count(st)} bytes, expected 6"
+            got = [await tqv.read_byte_reg(REG_FIFO) for _ in range(6)]
+            step = IMA_STEP[min(m["idx"], 88)]
+            exp = [(m["v"] >> (8 * k)) & 0xFF for k in range(4)] + [step & 0xFF, step >> 8]
+            assert got == exp, f"x={x:#x} {'-' if sub else '+'}: FIFO {[hex(b) for b in got]} expected {[hex(b) for b in exp]}"
+            v = await tqv.read_word_reg(REG_CRC)
+            assert v == m["v"], f"count {v:#x} expected {m['v']:#x}"
+            c1 = await tqv.read_word_reg(REG_COUNT1)
+            assert c1 == x, f"count1 {c1:#x} expected {x:#x}"
+            m["idx"] += 1
+            c2 = await tqv.read_byte_reg(REG_COUNT2)
+            assert c2 == m["idx"] & 0xFF, f"count2 {c2} expected {m['idx']}"
+            ok = m["carry"] if m["acc8"] else int(m["v"] >= m["cmp"])
+            flags = await tqv.read_word_reg(REG_FLAGS)
+            assert int(bool(flags & FLAG_CRC_OK)) == ok, f"FLAGS crc_ok {flags:#x}, expected {ok}"
+            pin = (int(dut.uo_out.value) >> 1) & 1
+            assert pin == ok, f"uo_out[1] {pin}, expected {ok}"
+
+        await bench.enable()
+        await self.clocks(10)
+
+        self.log("add and subtract 16-bit values through comm, export every byte, the table from index 0")
+        await preset(0x00010000)
+        await compare(0x00020000)
+        await round(0x1234, False)
+        await round(0x0001, False)
+        await round(0xFFFF, False)                  # crosses the compare
+        await round(0x8000, True)
+        await round(0x8000, True)
+        await round(0x0002, True)                   # 0x1234 + 0x10000 again
+
+        self.log("wrap below zero and the top entries of the table")
+        await preset(0x00000005)
+        await compare(0x00000000)
+        await index(86)
+        await round(0x0006, True)                   # 0xFFFFFFFF
+        await round(0x0001, False)                  # 0
+        await round(0x0000, False)                  # index 88 then 89 (reads the last entry)
+        await round(0x00FF, False)
+
+        self.log("acc8: 8-bit accumulator, the carry on crc_ok and uo_out[1]")
+        await tqv.write_word_reg(REG_CFG0, chroma_cnt_paths_ctrlReg | CFG_CNT_ACC8)
+        m["acc8"] = True
+        await preset(0x00000000)
+        await index(0)
+        for x in (0x0080, 0x0080, 0x0040, 0x0040, 0x00C0, 0x0001, 0x00FF, 0x0000, 0x00FF):
+            await round(x, False)
+        await round(0x0001, True)                   # a subtract: no borrow = carry
+        await round(0x00FF, True)
+
+        await bench.disable()
+
+
+# =============================================================================
+# IMA ADPCM decoder Chroma unit test (on the 2026-12-23 counter paths)
+# =============================================================================
+from user_peripherals.prism.chroma_adpcm import *
+from user_peripherals.prism import adpcm_model as adpcm
+
+
+class AdpcmTest(PrismTest):
+    ''' chroma_adpcm on the counter paths: the step from the ROM at count2
+        into count1 (three clocks), each term one add / subtract of count1
+        into the predictor (the CRC register in counter mode) with count1
+        halved by the wide shifter between the terms, the clamps by the one
+        compare (0x10000) with FIX presetting 0 or building 0xFFFF from K1,
+        the index in count2 with both clamps, the nibble saved in the FSM
+        flags (flag2, latched_in, count3's limit) before the ROM reads take
+        comm.  The host only pushes nibbles into FIFO B and reads the sample
+        at CRC on the interrupt.  Streams: every nibble at index 0, a 1 kHz
+        sine through the reference encoder, a full-scale square that clamps
+        the predictor both ways and the index at 88, silence that walks the
+        index back to 0, then a 16-nibble burst decoded without the host in
+        the loop.  Every sample and index is compared exactly, and the
+        clocks per sample are counted against the state walk. '''
+    name = "IMA ADPCM decoder (counter paths: ROM, add / subtract, flags)"
+
+    OFFSET = 32768                                   # predictor 0 in the counter
+
+    @staticmethod
+    def busy_clocks(nibble, index):
+        ''' Clocks outside IDLE for one unclamped sample: the state walk '''
+        c = 12                                                    # LATCH .. CHK3: fixed
+        c += 1                                                    # IDXD
+        if nibble & 4:
+            k = adpcm.INDEX_TABLE[nibble & 7]
+            room = 88 - index
+            c += 1 + (k if k <= room else room + 1)               # IDXHI / IDXLO, the INC chain
+        else:
+            c += 1                                                # DEC1
+        return c + 1                                              # DONE
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        core = dut.user_project.i_peripherals.i_prism.i_prism
+
+        self.log("configure: counter mode, compare 0x10000, K0 = 88, K1 = 0xFF, COMPARE = 1, MASK3 = 0xFE, flags on 16-19")
+        await tqv.write_word_reg(REG_CFG2, 0x876E)                 # 16 = flag2, 17-19 = comm[1..3]
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN)
+        await tqv.write_word_reg(REG_CRC_EXP, 0x10000)
+        await tqv.write_word_reg(REG_CONST, 0xFF58)                # K0 = 88 (the index stop), K1 = 0xFF
+        await tqv.write_byte_reg(REG_COMPARE, 1)                   # count2 >= 1: a decrement is allowed
+        await tqv.write_byte_reg(REG_MASK3, 0xFE)                  # the limit load keeps nibble bit 0
+        await bench.load_chroma(chroma_adpcm, chroma_adpcm_ctrlReg, chroma_adpcm_pinmuxReg)
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)   # FIFO B: the nibble stream
+        await tqv.write_word_reg(REG_CRC, self.OFFSET)             # predictor 0 (after the enable)
+        await self.clocks(4)
+        assert await tqv.read_byte_reg(REG_COUNT2) == 0
+
+        # clocks per sample: count the clocks the shard spends outside IDLE
+        busy = {"n": 0, "episodes": []}
+        async def monitor():
+            last = 0
+            while True:
+                await RisingEdge(dut.clk)
+                si = int(core.curr_si[0].value)
+                if si != 0:
+                    busy["n"] += 1
+                elif last != 0:
+                    busy["episodes"].append(busy["n"])
+                    busy["n"] = 0
+                last = si
+        mon = cocotb.start_soon(monitor())
+
+        ref = adpcm.ImaState()
+        stats = {"samples": 0, "max": 0, "sum": 0, "clamped": 0}
+
+        async def sample(nibble):
+            ''' One nibble through the chroma, checked against the reference '''
+            index = ref.index
+            step = adpcm.STEP_TABLE[index]
+            diff = adpcm.diff_of(step, nibble)
+            raw = ref.predictor + (-diff if nibble & 8 else diff)
+            clamped = raw < -32768 or raw > 32767
+            exp = ref.decode(nibble)
+            busy["episodes"].clear()
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, nibble)
+            for _ in range(200):
+                if await bench.irq():
+                    break
+            else:
+                assert False, f"no interrupt for nibble {nibble:#x} at index {index}"
+            got = await tqv.read_word_reg(REG_CRC) - self.OFFSET
+            assert got == exp, f"nibble {nibble:#x} step {step} index {index}: pcm {got} expected {exp}"
+            c2 = await tqv.read_byte_reg(REG_COUNT2)
+            assert c2 == ref.index, f"index {c2} expected {ref.index}"
+            await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+            assert not await bench.irq()
+            assert await bench.curr_state() == 0
+            assert len(busy["episodes"]) == 1, busy["episodes"]
+            clocks = busy["episodes"][0]
+            if clamped:
+                stats["clamped"] += 1
+                assert clocks <= 32, f"clamped sample took {clocks} clocks"
+            else:
+                want = self.busy_clocks(nibble, index)
+                assert clocks == want, f"nibble {nibble:#x} step {step} index {index}: {clocks} clocks, expected {want}"
+            stats["samples"] += 1
+            stats["sum"] += clocks
+            stats["max"] = max(stats["max"], clocks)
+            return got
+
+        self.log("all sixteen nibbles from index 0, then a few at a larger step")
+        for n in range(16):
+            await sample(n)
+        for n in (0x7, 0x7, 0xF, 0x3, 0xB, 0x0, 0x8):
+            await sample(n)
+
+        self.log("a 1 kHz sine at 8 kHz, amplitude 6000, through the reference encoder")
+        enc = adpcm.ImaState(ref.predictor, ref.index)
+        pcm_in = adpcm.sine(96, 6000, 1000)
+        out = [await sample(enc.encode(x)) for x in pcm_in]
+        err = max(abs(a - b) for a, b in zip(out, pcm_in))
+        self.log(f"    sine decoded, worst error against the input {err} LSB")
+        assert err < 1500
+
+        self.log("full-scale square: clamps the predictor both ways and the index at 88")
+        enc = adpcm.ImaState(ref.predictor, ref.index)
+        for x in adpcm.square(48, 32767, 24):
+            await sample(enc.encode(x))
+        assert stats["clamped"] > 0
+        self.log(f"    {stats['clamped']} clamped samples so far, index now {ref.index}")
+
+        self.log("a full-scale 1 kHz sine: real time needs under 7500 clocks per sample")
+        enc = adpcm.ImaState(ref.predictor, ref.index)
+        for x in adpcm.sine(64, 32767, 1000):
+            await sample(enc.encode(x))
+
+        self.log("silence: the index walks back to 0 and stops there")
+        enc = adpcm.ImaState(ref.predictor, ref.index)
+        for _ in range(100):
+            await sample(enc.encode(ref.predictor))
+        assert ref.index == 0
+        for n in (0x0, 0x8, 0x3):                                   # - 1 at 0 stays at 0
+            await sample(n)
+        assert await tqv.read_byte_reg(REG_COUNT2) == 0
+
+        mean = stats["sum"] / stats["samples"]
+        self.log(f"{stats['samples']} samples decoded exactly; clocks per sample: max {stats['max']}, mean {mean:.1f}")
+        assert stats["max"] < 7500
+
+        self.log("a burst of 16 nibbles decoded back to back, no host in the loop")
+        enc = adpcm.ImaState(ref.predictor, ref.index)
+        burst = [enc.encode(x) for x in adpcm.sine(16, 12000, 1000)]
+        for n in burst:
+            ref.decode(n)
+        busy["episodes"].clear()
+        n0 = busy["n"]
+        for n in burst:
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, n)
+        await self.clocks(16 * 32)
+        assert await bench.curr_state() == 0
+        assert (await tqv.read_word_reg(REG_FIFO_ST + SHARD1)) & 1  # FIFO B empty
+        got = await tqv.read_word_reg(REG_CRC) - self.OFFSET
+        assert got == ref.predictor, f"burst: pcm {got} expected {ref.predictor}"
+        assert await tqv.read_byte_reg(REG_COUNT2) == ref.index
+        total = sum(busy["episodes"])
+        self.log(f"    burst: {len(busy['episodes'])} samples in {total} busy clocks")
+        assert len(busy["episodes"]) == 16 and total <= 16 * 32
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+
+        mon.kill()
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_word_reg(REG_CFG2, 0)
+        await tqv.write_word_reg(REG_CONST, 0)
+        await tqv.write_byte_reg(REG_COMPARE, 0)
+        await tqv.write_byte_reg(REG_MASK3, 0)
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, 0)
+        await bench.disable()
+
+
+# =============================================================================
+# Sigma-delta ADC (count into the FIFO) and sigma-delta PDM DAC chromas on
+# the 2026-12-23 counter paths
+# =============================================================================
+from user_peripherals.prism.chroma_sdadc2 import *
+from user_peripherals.prism.chroma_sddac2 import *
+from user_peripherals.prism.models import RcIntegrator, _uo_out
+NO_SRAM = os.environ.get("PRISM_SRAM_FIFO", "2") == "0"      # tiles without SRAM FIFOs
+
+
+class SdAdc2Test(PrismTest):
+    """ chroma_sdadc2: the first-order sigma-delta ADC with its window
+        count in the FIFO.  The RcIntegrator model is the external network
+        (Vin and the feedback pin through equal resistors into one
+        capacitor, the comparator at Vdd / 2 on ui_in[2]); the chroma feeds
+        back the complement of the comparator on uo_out[1], counts the ones
+        in the CRC register's counter, and on every timer-2 tick (PRELOAD2 =
+        N - 1) exports the count's two bytes into the RX FIFO (low first)
+        and presets it: five clocks a window are not counted.  Checks, at
+        five input levels: the window starts (EXP_LO clocks) are exactly N
+        apart; the FIFO's 16-bit counts are Vin / Vdd * (N - 5) within a few
+        counts and linear in Vin; the node stays at the threshold; 40
+        back-to-back windows into the SRAM FIFO lose nothing; the flop FIFO's
+        almost-full interrupt and its overflow (pushes on full dropped). """
+    name = "sigma-delta ADC chroma v2 (window counts into the FIFO, counter paths)"
+
+    class Peek:
+        """ shard 0's state every clock """
+        def __init__(self, dut):
+            prism = dut.user_project.i_peripherals.i_prism
+            self.clk = dut.clk
+            self.si = prism.i_prism.trace_si
+            self.samples = []
+        async def _run(self):
+            while True:
+                await FallingEdge(self.clk)
+                try:
+                    self.samples.append(int(self.si.value))
+                except ValueError:
+                    self.samples.append(-1)
+        def start(self):
+            self.task = cocotb.start_soon(self._run())
+        def stop(self):
+            self.task.kill()
+        def starts(self, first):
+            """ the clocks of every EXP_LO (row 1) from sample `first` on """
+            return [k for k in range(first, len(self.samples)) if self.samples[k] == 1]
+
+    VDD = 3.3
+    TOL = 4           # counts, independent of N: the 3-clock loop delay (2 sync flops + the output register) plus the rounding
+    DEAD = 5          # clocks a window that are not counted
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        dut.ui_in[2].value = 0
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN)
+        await tqv.write_word_reg(REG_CFG1, (2 << 20) | (1 << 26))    # input 21 = almost full, count >= 14
+        await tqv.write_word_reg(REG_FIFO_ST, 0)
+        await bench.load_chroma(chroma_sdadc2, chroma_sdadc2_ctrlReg, chroma_sdadc2_pinmuxReg)
+        assert not (chroma_sdadc2_ctrlReg & ((1 << 23) | (1 << 10) | (1 << 5))), "RX FIFO, no shift_wide, no acc8"
+        peek = self.Peek(dut)
+        peek.start()
+        await self.clocks(10)
+
+        async def drain():
+            """ the FIFO's bytes as 16-bit counts, low byte first """
+            n = fifo_count(await tqv.read_word_reg(REG_FIFO_ST))
+            raw = [await tqv.read_byte_reg(REG_FIFO) for _ in range(n)]
+            assert n % 2 == 0, f"{n} bytes in the FIFO"
+            return [raw[2 * k] | (raw[2 * k + 1] << 8) for k in range(n // 2)]
+
+        async def measure(vin, N, windows=4, settle=2, tau=10000.0):
+            """ the loop at vin with N-clock windows: (window starts' spacing, the counts after settling, the model) """
+            rc = RcIntegrator(dut, vin, tau=tau, vdd=self.VDD)
+            rc.start()
+            await self.clocks(2000)                            # the node starts at the threshold: the limit cycle settles
+            await tqv.write_word_reg(REG_FIFO_ST, 0)           # flush
+            await tqv.write_word_reg(REG_PRELOAD2, N - 1)      # (ticks at once, then every N)
+            first = len(peek.samples)
+            rc.mark()
+            await self.clocks(N * (windows + settle) + 8)
+            await tqv.write_word_reg(REG_PRELOAD2, 0)
+            rc.stop()
+            s = peek.starts(first)
+            gaps = [b - a for a, b in zip(s, s[1:])]
+            counts = await drain()
+            assert len(counts) >= windows + settle + 1, f"{len(counts)} windows in the FIFO, expected {windows + settle + 1}"
+            return gaps, counts[settle + 1:settle + 1 + windows], rc
+
+        self.log("five input levels, N = 1024: window spacing, FIFO count vs Vin / Vdd * (N - 5), the loop stays closed")
+        N = 1024
+        levels = [0.1, 0.25, 0.5, 0.75, 0.9]
+        means = []
+        for lv in levels:
+            gaps, counts, rc = await measure(lv * self.VDD, N)
+            exp = lv * (N - self.DEAD)
+            self.log(f"  Vin = {lv:.2f} Vdd: windows {gaps[:3]}... FIFO counts {counts} expected {exp:.1f}, "
+                     f"node ripple {rc.ripple() * 1000:.1f} mV, feedback high {rc.fb_ones / rc.n:.3f} of the clocks")
+            assert all(g == N for g in gaps), f"window spacing {gaps}, expected {N}"
+            for c in counts:
+                assert abs(c - exp) <= self.TOL, f"Vin {lv} Vdd: count {c}, expected {exp:.1f} +- {self.TOL}"
+            assert rc.ripple() < 0.05, f"RC node ripple {rc.ripple():.3f} V: the loop is not holding the threshold"
+            assert abs(rc.fb_ones / rc.n - (1 - lv)) < 0.01, "the feedback duty is not 1 - Vin / Vdd"
+            means.append(sum(counts) / len(counts))
+        n = len(levels)
+        sx, sy = sum(levels), sum(means)
+        sxx = sum(x * x for x in levels)
+        sxy = sum(x * y for x, y in zip(levels, means))
+        slope = (n * sxy - sx * sy) / (n * sxx - sx * sx)
+        icpt  = (sy - slope * sx) / n
+        self.log(f"  linear fit: {slope:.1f} counts per Vdd (ideal {N - self.DEAD}), intercept {icpt:.2f} counts")
+        assert abs(slope - (N - self.DEAD)) <= 0.01 * N, f"slope {slope:.1f}, expected {N - self.DEAD} within 1 %"
+        assert abs(icpt) <= 2.0, f"intercept {icpt:.2f} counts"
+
+        self.log("N = 256 (8 bits, 234 kS/s at 60 MHz) at a quarter and half scale")
+        for lv in (0.25, 0.5):
+            gaps, counts, rc = await measure(lv * self.VDD, 256, windows=4)
+            exp = lv * (256 - self.DEAD)
+            self.log(f"  Vin = {lv:.2f} Vdd: counts {counts} expected {exp:.1f}")
+            assert all(g == 256 for g in gaps), gaps
+            assert all(abs(c - exp) <= self.TOL for c in counts), (counts, exp)
+
+        self.log("the flop FIFO: almost full (14 bytes = 7 windows) raises the interrupt, pushes on full are dropped")
+        rc = RcIntegrator(dut, 0.5 * self.VDD, tau=10000.0, vdd=self.VDD)
+        rc.start()
+        await self.clocks(2000)
+        await tqv.write_word_reg(REG_FIFO_ST, 0)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await tqv.write_word_reg(REG_PRELOAD2, 255)
+        await self.clocks(256 * 12)                            # 12 windows: 24 bytes offered, 16 kept
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        rc.stop()
+        st = await tqv.read_word_reg(REG_FIFO_ST)
+        assert fifo_count(st) == 16 and st & 2, f"FIFO status {st:#x}: expected full with 16 bytes"
+        assert await bench.irq(), "no almost-full interrupt"
+        counts = await drain()
+        self.log(f"  8 windows kept: {counts}")
+        assert len(counts) == 8 and all(abs(c - 0.5 * (256 - self.DEAD)) <= self.TOL for c in counts[1:]), counts
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+
+        if not NO_SRAM:
+            self.log("40 back-to-back windows into the SRAM FIFO (CFG0[31]): nothing lost, every count in range")
+            await tqv.write_word_reg(REG_CFG0, chroma_sdadc2_ctrlReg | CFG_FIFO_SRAM)
+            await tqv.write_word_reg(REG_FIFO_ST, 0)
+            rc = RcIntegrator(dut, 0.75 * self.VDD, tau=10000.0, vdd=self.VDD)
+            rc.start()
+            await self.clocks(2000)
+            await tqv.write_word_reg(REG_FIFO_ST, 0)
+            first = len(peek.samples)
+            await tqv.write_word_reg(REG_PRELOAD2, 511)         # (the immediate tick's window is the first)
+            await self.clocks(512 * 41 + 8)
+            await tqv.write_word_reg(REG_PRELOAD2, 0)
+            rc.stop()
+            s = peek.starts(first)
+            assert len(s) >= 41 and all(b - a == 512 for a, b in zip(s, s[1:])), [b - a for a, b in zip(s, s[1:])][:5]
+            n = fifo_count(await tqv.read_word_reg(REG_FIFO_ST))
+            assert n == 2 * len(s), f"{n} bytes for {len(s)} windows"
+            counts = await drain()
+            exp = 0.75 * (512 - self.DEAD)
+            self.log(f"  {len(counts)} windows, first {counts[:6]}, expected {exp:.1f}")
+            assert all(abs(c - exp) <= self.TOL for c in counts[2:]), counts
+            await tqv.write_word_reg(REG_CFG0, chroma_sdadc2_ctrlReg)
+            await tqv.write_word_reg(REG_FIFO_ST, 0)
+
+        peek.stop()
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_word_reg(REG_CFG1, 0)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        dut.ui_in[2].value = 0
+        await bench.disable()
+
+
+class SdDac2Test(PrismTest):
+    """ chroma_sddac2: a first-order sigma-delta (PDM) DAC on uo_out[2]:
+        the sample popped from the FIFO is loaded into count1 and added to
+        the 8-bit accumulator (the CRC counter with acc8) every clock, the
+        carry is the pin.  The pin and the state are sampled every clock;
+        a period starts at every LOAD / ULOAD clock and its bits are read
+        three clocks later (the add, the carry register, the output
+        register).  Checks: a 16-step ramp prefilled into the FIFO (0 and
+        255 included) gives exactly `sample` ones per 256-clock period, one
+        pop per period, the idle level K0 = 0x80 before and after, the
+        underrun interrupt once; a 64-sample sine streamed through FIFO32
+        with refills on the almost-empty interrupt, exact means, no
+        underrun; then 8 kS/s samples of a 1 kHz sine (PRELOAD2 = 7499)
+        captured at the full 60 MHz PDM rate, decimated and FFT'd in numpy:
+        the mean error per sample period, the SNR in the 0-4 kHz band
+        against the ideal sine and against the sample staircase, and the
+        same for a Python model of the v1 PWM on the same samples. """
+    name = "sigma-delta PDM DAC chroma v2 (acc8 carry on the pin, counter paths)"
+
+    class Peek:
+        """ shard 0's state and the PDM pin every clock """
+        def __init__(self, dut, pin=2):
+            prism = dut.user_project.i_peripherals.i_prism
+            self.dut, self.pin = dut, pin
+            self.si = prism.i_prism.trace_si
+            self.samples = []
+        async def _run(self):
+            while True:
+                await FallingEdge(self.dut.clk)
+                try:
+                    si = int(self.si.value)
+                except ValueError:
+                    si = -1
+                self.samples.append((si, (_uo_out(self.dut) >> self.pin) & 1))
+        def start(self):
+            self.task = cocotb.start_soon(self._run())
+        def stop(self):
+            self.task.kill()
+        LAG = 3           # the add in the load clock's successor, the carry register, the output register
+        def periods(self, first):
+            """ From sample `first`: (start clock, length, ones, idle) per period, a period
+                starting at every ULOAD (row 1, idle) or LOAD (row 3) clock """
+            s = self.samples
+            starts = [k for k in range(first, len(s)) if s[k][0] in (1, 3)]
+            return [(a, b - a, sum(x[1] for x in s[a + self.LAG:b + self.LAG]), s[a][0] == 1)
+                    for a, b in zip(starts, starts[1:])]
+
+    K0 = 0x80
+
+    async def run(self):
+        import math
+        import numpy as np
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        P = 256
+        await tqv.write_word_reg(REG_PRELOAD2, P - 1)
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN)
+        await tqv.write_word_reg(REG_CFG1, (4 << 16) | (3 << 26))     # input 21 = almost empty, count <= 4
+        await tqv.write_word_reg(REG_CONST, self.K0)                 # the idle level
+        await tqv.write_word_reg(REG_CFG0, chroma_sddac2_ctrlReg)    # TX FIFO: fill it before the FSM starts
+        assert chroma_sddac2_ctrlReg & CFG_CNT_ACC8 and chroma_sddac2_ctrlReg & CFG_COUNT1_COMM
+        assert not (chroma_sddac2_ctrlReg & (1 << 10)), "shift_wide must stay clear (export caveat)"
+        await tqv.write_word_reg(REG_FIFO_ST, 0)
+        ramp = [17 * k for k in range(16)]                           # 0 .. 255
+        for b in ramp:
+            await tqv.write_byte_reg(REG_FIFO, b)
+        peek = self.Peek(dut)
+        peek.start()
+        t0 = len(peek.samples)
+        await bench.load_chroma(chroma_sddac2, chroma_sddac2_ctrlReg, chroma_sddac2_pinmuxReg)
+        await self.clocks(P * 22)
+
+        self.log("a 16-step ramp: 256-clock periods, ones per period = sample, one pop per period, then the idle level")
+        per = peek.periods(t0)
+        data = [p for p in per if not p[3]]
+        idle = [p for p in per if p[3]]
+        self.log(f"  {len(per)} periods: {len(data)} samples {[p[2] for p in data]}, {len(idle)} idle")
+        assert [p[2] for p in data] == ramp, "the ones per period are not the ramp"
+        assert all(p[1] == P for p in per[1:]), f"period lengths {[p[1] for p in per[1:]]}"
+        k = per.index(data[0])
+        assert k >= 1 and all(p[3] for p in per[:k]), "samples before the first tick"
+        assert per[k:k + 16] == data, "idle periods among the samples"
+        assert all(p[3] and p[2] == self.K0 for p in per[k + 16:]), "not idle at K0 after the FIFO ran dry"
+        tail = sum(x[1] for x in peek.samples[-256:])                # (the idle period never closes: count the pin)
+        assert tail == self.K0, f"{tail} ones in the last 256 clocks, expected the idle level {self.K0}"
+        assert all(p[2] == self.K0 for p in per[1:k]), "the start is not the idle level"
+        assert await tqv.read_word_reg(REG_FIFO_ST) & 1, "FIFO not empty"
+        assert await bench.irq(), "no interrupt (almost empty, then the underrun)"
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await self.clocks(P * 4)
+        assert not await bench.irq(), "the underrun interrupt repeats while idle"
+
+        self.log("a 64-sample sine streamed through FIFO32, refilled on the almost-empty interrupt")
+        sine = [int(round(128 + 100 * math.sin(2 * math.pi * k / 64))) for k in range(64)]
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN | CFG3_FIFO32)
+        words = [sine[4 * k] | (sine[4 * k + 1] << 8) | (sine[4 * k + 2] << 16) | (sine[4 * k + 3] << 24) for k in range(16)]
+        t1 = len(peek.samples)
+        for w in words[:3]:
+            await tqv.write_word_reg(REG_FIFO32, w, sync=False)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        nxt = 3
+        while nxt < len(words):
+            if await bench.irq():
+                await tqv.write_byte_reg(REG_INT_CLR0, 0x80, sync=False)
+                for w in words[nxt:nxt + 2]:
+                    await tqv.write_word_reg(REG_FIFO32, w, sync=False)
+                nxt += 2
+        await self.clocks(P * 20)
+        per = peek.periods(t1)
+        data = [p for p in per if not p[3]]
+        self.log(f"  {len(data)} sample periods, ones {[p[2] for p in data]}")
+        assert [p[2] for p in data] == sine, "the ones per period are not the sine"
+        k = per.index(data[0])
+        assert per[k:k + 64] == data, "an idle period (underrun) inside the sine"
+        assert all(p[1] == P for p in per), [p[1] for p in per]
+        err = max(abs(p[2] / P - s / 256) for p, s in zip(data, sine))
+        self.log(f"  mean level per period = sample / 256 exactly (max error {err:.4f})")
+        assert err == 0
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+
+        self.log("a 1 kHz sine at 8 kS/s (PRELOAD2 = 7499), the PDM captured at 60 MHz: means, spectrum, SNR vs the v1 PWM")
+        SP = 7500
+        CYC = 6
+        tone = [int(round(128 + 100 * math.sin(2 * math.pi * k / 8))) for k in range(8 * CYC)]
+        await tqv.write_word_reg(REG_PRELOAD2, SP - 1)
+        await self.clocks(SP * 2)
+        t2 = len(peek.samples)
+        for b in tone[:8]:
+            await tqv.write_byte_reg(REG_FIFO, b, sync=False)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        nxt = 8
+        while nxt < len(tone):
+            if await bench.irq():
+                await tqv.write_byte_reg(REG_INT_CLR0, 0x80, sync=False)
+                for b in tone[nxt:nxt + 4]:
+                    await tqv.write_byte_reg(REG_FIFO, b, sync=False)
+                nxt += 4
+        await self.clocks(SP * 10)                                   # the last 8 samples in the FIFO play out
+        per = peek.periods(t2)
+        data = [p for p in per if not p[3]]
+        assert [p[1] for p in data] == [SP] * len(tone) and len(data) == len(tone), ([p[1] for p in data], len(data))
+        k = per.index(data[0])
+        assert per[k:k + len(tone)] == data, "an underrun inside the tone"
+        lsb_err = [p[2] * 256 / SP - s for p, s in zip(data, tone)]
+        self.log(f"  {len(data)} periods of {SP} clocks, ones * 256 / {SP} - sample: max |error| {max(abs(e) for e in lsb_err):.4f} LSB")
+        assert max(abs(e) for e in lsb_err) < 1.0
+
+        # the PDM bits of the tone, one per clock, from the first LOAD + LAG
+        a = data[0][0] + peek.LAG
+        pdm = np.array([x[1] for x in peek.samples[a:a + SP * len(tone)]], dtype=float)
+        # the v1 PWM on the same samples: 256-clock carrier cycles, high for `sample` clocks, the period truncated
+        pwm = np.zeros_like(pdm)
+        for n, s in enumerate(tone):
+            cyc = np.zeros(256); cyc[:s] = 1.0
+            pwm[n * SP:(n + 1) * SP] = np.tile(cyc, SP // 256 + 1)[:SP]
+        zoh = np.repeat(np.array(tone, dtype=float) / 256.0, SP)
+        FS = 60e6
+
+        def band_snr(x, ref, fmax):
+            """ SNR of x against the reference in 0..fmax: decimate by 75 (800 kHz) with a boxcar, FFT,
+                signal = the 1 kHz bin, noise = every other bin up to fmax except DC """
+            D = 75
+            xd = x.reshape(-1, D).mean(axis=1) - x.mean()
+            X = np.fft.rfft(xd * np.hanning(len(xd)))
+            fr = np.fft.rfftfreq(len(xd), D / FS)
+            sig = CYC                                        # 1 kHz = bin CYC over CYC cycles
+            p = np.abs(X) ** 2
+            s = p[sig - 1:sig + 2].sum()
+            band = (fr > 0) & (fr <= fmax)
+            band[sig - 1:sig + 2] = False
+            return 10 * math.log10(s / p[band].sum())
+
+        def err_snr(x, ref, fmax):
+            """ SNR of x against ref: the ideal's power over the in-band power of (x - ref) """
+            D = 75
+            e = (x - ref).reshape(-1, D).mean(axis=1)
+            r = (ref - ref.mean()).reshape(-1, D).mean(axis=1)
+            E = np.abs(np.fft.rfft(e * np.hanning(len(e)))) ** 2
+            R = np.abs(np.fft.rfft(r * np.hanning(len(r)))) ** 2
+            fr = np.fft.rfftfreq(len(e), D / FS)
+            band = (fr > 0) & (fr <= fmax)
+            return 10 * math.log10(R[band].sum() / E[band].sum())
+
+        t = np.arange(len(pdm)) / FS
+        ideal = (128 + 100 * np.sin(2 * np.pi * 1000 * t)) / 256.0
+        res = {}
+        for name, x in (("PDM", pdm), ("PWM", pwm), ("ZOH", zoh)):
+            res[name] = (band_snr(x, None, 4e3), band_snr(x, None, 20e3), err_snr(x, ideal, 4e3), err_snr(x, zoh, 4e3) if name != "ZOH" else float("inf"))
+            self.log(f"  {name}: SNR 0-4 kHz {res[name][0]:.1f} dB, 0-20 kHz {res[name][1]:.1f} dB (bins vs the 1 kHz line; the 8 kS/s "
+                     f"images limit the wider band); error vs the sample staircase {res[name][3]:.1f} dB below the signal "
+                     f"(vs the continuous sine {res[name][2]:.1f} dB: the staircase's own half-sample delay, the same for all three)")
+        # the full-rate spectrum: the strongest line above 20 kHz (the PWM's carrier at 234 kHz) and the PDM's level there
+        X = np.abs(np.fft.rfft(pdm - pdm.mean())) ** 2
+        Y = np.abs(np.fft.rfft(pwm - pwm.mean())) ** 2
+        fr = np.fft.rfftfreq(len(pdm), 1 / FS)
+        sig = X[(fr > 900) & (fr < 1100)].sum()
+        car = (fr > 230e3) & (fr < 240e3)
+        self.log(f"  full-rate spectrum, 230-240 kHz relative to the 1 kHz tone: PWM {10 * math.log10(Y[car].sum() / sig):+.1f} dB, "
+                 f"PDM {10 * math.log10(X[car].sum() / sig):+.1f} dB; PDM noise 1-10 MHz {10 * math.log10(X[(fr > 1e6) & (fr < 10e6)].sum() / sig):+.1f} dB")
+        assert res["PDM"][0] > 40 and res["PDM"][3] > 60, res["PDM"]
+
+        peek.stop()
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_word_reg(REG_CFG1, 0)
+        await tqv.write_word_reg(REG_CONST, 0)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await bench.disable()
+
+
+# =============================================================================
+# Pictures for the sigma-delta write-up: capture runs of the v2 DAC (the PDM
+# pin stream per clock) and the v2 ADC (window counts of synthetic inputs
+# through the RC model) into test/sd_captures/ for the offline plot scripts
+# in the blog's assets/plots/ (sd_dac_plots.py, sd_adc_plots.py).
+# Run with SIM_BUILD=sim_build/sdplot WAVES=0.
+# =============================================================================
+import numpy as _np
+from user_peripherals.prism import adpcm_model as _adpcm
+
+SD_CAPTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sd_captures")
+
+
+class RcSource(RcIntegrator):
+    ''' The RcIntegrator with a time-varying input: `seq` is Vin per clock
+        (a numpy array, the last value held afterwards) '''
+    def __init__(self, dut, seq, **kw):
+        super().__init__(dut, float(seq[0]), **kw)
+        self.seq, self.k = seq, 0
+
+    async def run(self):
+        seq, last = self.seq, len(self.seq) - 1
+        while True:
+            await RisingEdge(self.dut.clk)
+            self.vin = float(seq[self.k if self.k < last else last])
+            self.k += 1
+            fb = (_uo_out(self.dut) >> self.pin) & 1
+            self.v += ((self.vin - self.v) + (self.vdd * fb - self.v)) / self.tau
+            c = 1 if self.v > self.vdd / 2 else 0
+            self.dut.ui_in[self.comp].value = c
+            self.n += 1
+
+
+class SdPlotDacTest(PrismTest):
+    ''' chroma_sddac2 capture run for the plots: the PDM pin (uo_out[2]) per
+        clock while the DAC plays (1) a 1 kHz sine at 8 kS/s, 160 samples,
+        and (2) the ADPCM test's audio sequence (sine 6000 / square / full-
+        scale sine / sine 12000) decoded by the Python IMA model that the
+        ADPCM chroma test matches exactly, top 8 bits, at 8 kS/s.  Writes
+        sd_captures/sd_dac_<name>_pdm.npy (packed bits from the first LOAD
+        + 3 clocks, len(samples) * 7500 bits) and _samples.npy. '''
+    name = "sigma-delta DAC capture for the plots"
+
+    async def run(self):
+        import math
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        SP = 7500
+        os.makedirs(SD_CAPTURES, exist_ok=True)
+        await tqv.write_word_reg(REG_PRELOAD2, SP - 1)
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN)
+        await tqv.write_word_reg(REG_CFG1, (4 << 16) | (3 << 26))
+        await tqv.write_word_reg(REG_CONST, 0x80)
+        await tqv.write_word_reg(REG_CFG0, chroma_sddac2_ctrlReg)
+        await tqv.write_word_reg(REG_FIFO_ST, 0)
+        await bench.load_chroma(chroma_sddac2, chroma_sddac2_ctrlReg, chroma_sddac2_pinmuxReg)
+        peek = SdDac2Test.Peek(dut)
+        peek.start()
+        await self.clocks(SP * 2)
+
+        async def play(name, samples):
+            t0 = len(peek.samples)
+            for b in samples[:8]:
+                await tqv.write_byte_reg(REG_FIFO, b, sync=False)
+            await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+            nxt = 8
+            while nxt < len(samples):
+                if await bench.irq():
+                    await tqv.write_byte_reg(REG_INT_CLR0, 0x80, sync=False)
+                    for b in samples[nxt:nxt + 4]:
+                        await tqv.write_byte_reg(REG_FIFO, b, sync=False)
+                    nxt += 4
+            await self.clocks(SP * 10)
+            await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+            per = peek.periods(t0)
+            data = [p for p in per if not p[3]]
+            assert len(data) == len(samples) and all(p[1] == SP for p in data), (len(data), len(samples))
+            k = per.index(data[0])
+            assert per[k:k + len(samples)] == data, "underrun inside the stream"
+            a = data[0][0] + peek.LAG
+            bits = _np.array([x[1] for x in peek.samples[a:a + SP * len(samples)]], dtype=_np.uint8)
+            ones = bits.reshape(len(samples), SP).sum(axis=1)
+            err = _np.abs(ones * 256.0 / SP - _np.array(samples)).max()
+            self.log(f"  {name}: {len(samples)} samples, {len(bits)} PDM bits, max mean error {err:.4f} LSB")
+            assert err < 1.0
+            _np.save(os.path.join(SD_CAPTURES, f"sd_dac_{name}_pdm.npy"), _np.packbits(bits))
+            _np.save(os.path.join(SD_CAPTURES, f"sd_dac_{name}_samples.npy"), _np.array(samples, dtype=_np.uint8))
+            del peek.samples[:a]
+
+        self.log("1 kHz sine, 8 kS/s, 160 samples (20 ms)")
+        sine = [int(round(128 + 100 * math.sin(2 * math.pi * k / 8))) for k in range(160)]
+        await play("sine1k", sine)
+
+        self.log("the ADPCM test's audio through the IMA model, top 8 bits (8 kS/s)")
+        pcm = (_adpcm.sine(96, 6000, 1000) + _adpcm.square(48, 32767, 24) +
+               _adpcm.sine(64, 32767, 1000) + _adpcm.sine(16, 12000, 1000))
+        dec = [max(-32768, min(32767, d[1])) for d in _adpcm.decode(_adpcm.encode(pcm))]
+        aud = [(s >> 8) + 128 for s in dec]
+        await play("adpcm", aud)
+
+        peek.stop()
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_word_reg(REG_CFG1, 0)
+        await tqv.write_word_reg(REG_CONST, 0)
+        await bench.disable()
+
+
+class SdPlotAdcTest(PrismTest):
+    ''' chroma_sdadc2 capture run for the plots: N = 1024 (58.59 kS/s, counts
+        0 .. 1019) into the SRAM FIFO, the host popping FIFO32 words live;
+        the RcSource model drives the RC node from a per-clock Vin array:
+        a coherent ~1 kHz sine, a two-tone, a V.32bis-style 16-QAM modem
+        signal (2400 baud, 1800 Hz, RRC 0.12) and a V.34-style one (3200
+        baud, 1829 Hz), each about 80 % of the range around mid-scale.
+        Writes sd_captures/sd_adc_<name>_counts.npy (int16) and
+        _vin.npy (Vin / Vdd at the window centres). '''
+    name = "sigma-delta ADC capture for the plots"
+
+    N = 1024
+    M = 2304          # windows per signal (2048 + the settling)
+    VDD = 3.3
+    FS = 60e6
+
+    @staticmethod
+    def rrc(alpha, sps, span):
+        t = _np.arange(-span * sps, span * sps + 1) / sps
+        h = _np.zeros_like(t)
+        for i, x in enumerate(t):
+            if abs(x) < 1e-9:
+                h[i] = 1 - alpha + 4 * alpha / _np.pi
+            elif abs(abs(4 * alpha * x) - 1) < 1e-9:
+                h[i] = alpha / _np.sqrt(2) * ((1 + 2 / _np.pi) * _np.sin(_np.pi / (4 * alpha)) +
+                                              (1 - 2 / _np.pi) * _np.cos(_np.pi / (4 * alpha)))
+            else:
+                h[i] = (_np.sin(_np.pi * x * (1 - alpha)) + 4 * alpha * x * _np.cos(_np.pi * x * (1 + alpha))) / \
+                       (_np.pi * x * (1 - (4 * alpha * x) ** 2))
+        return h / _np.sqrt((h ** 2).sum())
+
+    def qam16(self, baud, fc, alpha, dur, seed):
+        ''' a 16-QAM passband signal on a 480 kHz grid, peak 1.0 '''
+        fi = 480000
+        sps = fi // baud
+        n_sym = int(dur * baud) + 24
+        rng = _np.random.default_rng(seed)
+        lv = _np.array([-3, -1, 1, 3], dtype=float)
+        sym = lv[rng.integers(0, 4, n_sym)] + 1j * lv[rng.integers(0, 4, n_sym)]
+        up = _np.zeros(n_sym * sps, dtype=complex)
+        up[::sps] = sym
+        h = self.rrc(alpha, sps, 12)
+        bb = _np.convolve(up, h)[len(h) // 2:len(h) // 2 + n_sym * sps]
+        t = _np.arange(len(bb)) / fi
+        pb = (bb * _np.exp(2j * _np.pi * fc * t)).real
+        return fi, pb / _np.abs(pb).max()
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        N, M, VDD = self.N, self.M, self.VDD
+        os.makedirs(SD_CAPTURES, exist_ok=True)
+        dut.ui_in[2].value = 0
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN | CFG3_FIFO32)
+        await tqv.write_word_reg(REG_CFG1, 0)
+        ctrl = chroma_sdadc2_ctrlReg | CFG_FIFO_SRAM
+        await tqv.write_word_reg(REG_CFG0, ctrl)
+        await tqv.write_word_reg(REG_FIFO_ST, 0)
+        await bench.load_chroma(chroma_sdadc2, ctrl, chroma_sdadc2_pinmuxReg)
+        await self.clocks(10)
+        clocks = N * (M + 2) + 4000
+        tt = _np.arange(clocks) / self.FS
+
+        async def capture(name, vin):
+            ''' vin: Vin per clock in volts '''
+            src = RcSource(dut, vin.astype(_np.float32), tau=10000.0, vdd=VDD)
+            src.start()
+            await self.clocks(2000)
+            await tqv.write_word_reg(REG_FIFO_ST, 0)
+            k0 = src.k
+            await tqv.write_word_reg(REG_PRELOAD2, N - 1)
+            got = []
+            polls = 0
+            while len(got) < M + 1:
+                st = await tqv.read_word_reg(REG_FIFO_ST)
+                polls += 1
+                if fifo_count(st) >= 4:
+                    w = await tqv.read_word_reg(REG_FIFO32)
+                    got += [w & 0xFFFF, (w >> 16) & 0xFFFF]
+                else:
+                    await self.clocks(400)
+            await tqv.write_word_reg(REG_PRELOAD2, 0)
+            src.stop()
+            counts = _np.array(got[1:M + 1], dtype=_np.int16)        # the immediate tick's stale window dropped
+            # Vin / Vdd at the window centres: window i spans clocks k0 + ~bus + i * N .. the bus delay is
+            # unknown to the clock, so take the model's own timeline: the first real window starts at the
+            # first tick after the PRELOAD2 write, within ~300 clocks of k0
+            cen = k0 + 300 + N * (_np.arange(M) + 0.5)
+            vref = vin[_np.minimum(cen.astype(int), len(vin) - 1)] / VDD
+            self.log(f"  {name}: {len(counts)} windows, counts {counts.min()} .. {counts.max()}, "
+                     f"mean {counts.mean():.1f}, expected mean {(N - 5) * vref.mean():.1f}; {polls} status polls")
+            assert counts.min() >= 0 and counts.max() <= N - 5
+            _np.save(os.path.join(SD_CAPTURES, f"sd_adc_{name}_counts.npy"), counts)
+            _np.save(os.path.join(SD_CAPTURES, f"sd_adc_{name}_vin.npy"), vref.astype(_np.float32))
+
+        fs_adc = self.FS / N
+        f1 = fs_adc * 35 / 2048                        # coherent in 2048 windows: 1001.28 Hz
+        f2 = fs_adc * 245 / 2048                       # 7008.97 Hz
+        self.log(f"ADC at {fs_adc:.2f} S/s, N = {N}: sine {f1:.2f} Hz, two-tone {f1:.2f} + {f2:.2f} Hz, V.32bis, V.34")
+        mid = VDD / 2
+        await capture("sine1k", mid + 0.4 * VDD * _np.sin(2 * _np.pi * f1 * tt))
+        await capture("twotone", mid + 0.2 * VDD * (_np.sin(2 * _np.pi * f1 * tt) + _np.sin(2 * _np.pi * f2 * tt)))
+        for name, baud, fc, seed in (("v32bis", 2400, 1800, 1), ("v34", 3200, 1829, 2)):
+            fi, pb = self.qam16(baud, fc, 0.12, clocks / self.FS + 0.01, seed)
+            vin = mid + 0.4 * VDD * _np.interp(tt, _np.arange(len(pb)) / fi, pb)
+            await capture(name, vin)
+
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_word_reg(REG_CFG0, chroma_sdadc2_ctrlReg)
+        await tqv.write_word_reg(REG_FIFO_ST, 0)
+        dut.ui_in[2].value = 0
+        await bench.disable()

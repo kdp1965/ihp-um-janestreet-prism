@@ -3,14 +3,16 @@
 import sys, odb
 db = odb.dbDatabase.create(); odb.read_db(db, sys.argv[1]); blk = db.getChip().getBlock(); u = blk.getDbUnitsPerMicron()
 walls = [(3.36, 3.78, 420.0, 192.5), (3.36, 342.8, 420.0, 531.54)]
-# the SRAM walls of this tag's config when it has them (the full-width Metal4 obstructions at x 3.36-420)
+# the SRAM walls of this tag's config when it has them (the Metal4 obstructions wider than 300 um)
 try:
     import json, os
     cfg = json.load(open(os.path.join("src", "config_merged_%s.json" % sys.argv[2])))
     w = []
     for o in cfg.get("ROUTING_OBSTRUCTIONS", []):
-        if isinstance(o, str) and o.startswith("Metal4 3.36 "):
-            w.append(tuple(float(v) for v in o.split()[1:]))
+        if isinstance(o, str) and o.startswith("Metal4 "):
+            b = tuple(float(v) for v in o.split()[1:])
+            if b[2] - b[0] > 300:      # the SRAM walls (416.64 wide), wherever the SRAMs sit
+                w.append(b)
     if w:
         walls = w
 except Exception as e:

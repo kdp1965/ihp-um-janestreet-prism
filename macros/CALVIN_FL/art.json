@@ -1,0 +1,41 @@
+{
+  "gds": "/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-wt-cnt/macros/CALVIN_FL/tt_um_pettit_calvin.gds",
+  "cell": "tt_um_pettit_calvin",
+  "lef": "/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-wt-cnt/macros/CALVIN_FL/tt_um_pettit_calvin.lef",
+  "origin": [
+    16.3,
+    604.8
+  ],
+  "box": [
+    16.3,
+    604.8,
+    52.3,
+    661.8
+  ],
+  "pixel": 0.6,
+  "pixels": [
+    60,
+    95
+  ],
+  "metal_pixels": 3321,
+  "rectangles": 419,
+  "merged_polygons": 26,
+  "metal_area_um2": 1195.56,
+  "routing_obstruction": [
+    "Metal4",
+    16.3,
+    604.8,
+    52.3,
+    661.8
+  ],
+  "exclusions": [],
+  "clearance": 0.6,
+  "mode": "plate",
+  "extent": [
+    0.7,
+    604.8,
+    68.3,
+    661.5
+  ],
+  "nofill": "all"
+}

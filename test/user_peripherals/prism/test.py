@@ -21,7 +21,7 @@ from user_peripherals.prism.prism_tests import (
     SpiSlaveTest, UartTxTest, FifoLoopTest, SramFifoTest, EdgeTest, UsbDeviceTest, EthernetTxTest, EthernetRxTest, EthernetLoopTest, FracturedTest,
     TraceTest, Timer2Test, ConstTableTest, I2cMasterTest, SamplerTest, I2cSlaveTest, PioTest, SpiMasterTest,
     OneWireTest, Fifo32Test, CounterTest, Count3Test, CanRxTest, CanTxTest, CanLoopTest, UartRxTest, UartLoopTest, JtagMasterTest, SpwTxTest, SpwTxFracturedTest, SpwRxTest, SpwLinkTest, SwdHostTest, Ps2HostTest, VgaPinsTest, VgaTest,
-    HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, UsbLsHostTest, usb_fs_phase_class)
+    HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, UsbLsHostTest, CntPathsTest, usb_fs_phase_class)
 
 
 async def run(dut, test_class):
@@ -105,6 +105,10 @@ async def test_counter(dut):
 @cocotb.test()
 async def test_count3(dut):
     await run(dut, Count3Test)
+
+@cocotb.test()
+async def test_cnt_paths(dut):
+    await run(dut, CntPathsTest)
 
 @cocotb.test()
 async def test_can_rx(dut):
@@ -250,3 +254,79 @@ for _bit in (5, 4):
             _name = f"test_usb_fs_p{_bit}_r{_rise}_f{_fall}"
             globals()[_name] = _usb_fs_sweep_point(_bit, _rise, _fall)
             SWEEP[_bit].append(_name)
+
+
+# ---- IMA ADPCM decoder on the counter paths (2026-12-23) ----
+from user_peripherals.prism.prism_tests import AdpcmTest
+
+@cocotb.test()
+async def test_adpcm(dut):
+    await run(dut, AdpcmTest)
+
+
+# ---- sigma-delta ADC (count into the FIFO) and PDM DAC on the counter paths (2026-12-23) ----
+from user_peripherals.prism.prism_tests import SdAdc2Test, SdDac2Test
+
+@cocotb.test()
+async def test_sdadc2(dut):
+    await run(dut, SdAdc2Test)
+
+@cocotb.test()
+async def test_sddac2(dut):
+    await run(dut, SdDac2Test)
+
+
+# ---- sigma-delta capture runs for the plots (2026-12-23; SIM_BUILD=sim_build/sdplot WAVES=0) ----
+from user_peripherals.prism.prism_tests import SdPlotDacTest, SdPlotAdcTest
+
+@cocotb.test()
+async def test_sdplot_dac(dut):
+    await run(dut, SdPlotDacTest)
+
+@cocotb.test()
+async def test_sdplot_adc(dut):
+    await run(dut, SdPlotAdcTest)
+
+
+# ---- MFM floppy: flux capture, playback, hardware decoder (2026-12-23; SIM_BUILD=sim_build/mfm) ----
+from user_peripherals.prism.mfm_tests import MfmFluxTest, MfmLoopTest, MfmDecTest, MfmRealTest
+
+@cocotb.test()
+async def test_mfm_flux(dut):
+    await run(dut, MfmFluxTest)
+
+@cocotb.test()
+async def test_mfm_loop(dut):
+    await run(dut, MfmLoopTest)
+
+@cocotb.test()
+async def test_mfm_dec(dut):
+    await run(dut, MfmDecTest)
+
+@cocotb.test()
+async def test_mfm_real(dut):
+    await run(dut, MfmRealTest)
+
+
+# ---- LIN 2.x slave: protocol cases at a scaled bit, and the real rates (2026-12-23; SIM_BUILD=sim_build/lin) ----
+from user_peripherals.prism.lin_tests import LinTest, LinRateTest
+
+@cocotb.test()
+async def test_lin(dut):
+    await run(dut, LinTest)
+
+@cocotb.test()
+async def test_lin_rates(dut):
+    await run(dut, LinRateTest)
+
+
+# ---- MIL-STD-1553B remote terminal: protocol cases at a scaled bit, and 1 Mb/s (2026-12-23; SIM_BUILD=sim_build/m1553) ----
+from user_peripherals.prism.m1553_tests import M1553Test, M1553RateTest
+
+@cocotb.test()
+async def test_m1553(dut):
+    await run(dut, M1553Test)
+
+@cocotb.test()
+async def test_m1553_rate(dut):
+    await run(dut, M1553RateTest)

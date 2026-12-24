@@ -13,7 +13,7 @@ for inst in blk.getInsts():
         for i in range(int(x0/BX), min(NX-1,int(x1/BX))+1):
             ox = min(x1,(i+1)*BX)-max(x0,i*BX); oy = min(y1,(j+1)*BY)-max(y0,j*BY)
             if ox>0 and oy>0: g[j][i] += ox*oy
-macros = [(3.36,3.78,420.0,195.12),(3.36,340.2,420.0,531.54)] + [(x, y, x+331.2, y+86.94) for x in (537.11, 1346.39) for y in (3.78, 257.04, 366.66, 619.92)]
+macros = [(655.28,3.78,1071.92,195.12),(655.28,514.08,1071.92,705.42)]  # rs4: stack centred; rs3 was (868.84,3.78,1285.48,195.12),(1295.96,3.78,1712.6,195.12);  # rs3: both at the bottom edge; rs1 was (1295.96,3.78,1712.6,195.12),(1295.96,514.08,1712.6,705.42);  # rs1: SRAMs at the right edge (was (3.36,3.78,420.0,195.12),(3.36,340.2,420.0,531.54)) + [(x, y, x+331.2, y+86.94) for x in (537.11, 1346.39) for y in (3.78, 257.04, 366.66, 619.92)]
 def inmacro(cx, cy): return any(a<=cx<=c and b<=cy<=d for a,b,c,d in macros)
 print("== std-cell area utilization per bin (digit = tens of %, '#' = macro); bottom row = y 0")
 for j in range(NY-1,-1,-1):

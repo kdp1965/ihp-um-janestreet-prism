@@ -133,6 +133,11 @@
 //
 // CFG0 bits (chroma ctrl_reg; the datapath ones are decoded in prism_datapath.v):
 //     1:0  shift_in_sel      6 clr_not_load     7 latch_in_out    8 shift_en
+//     3    comm_rom (OUT_COMM_LOAD with OUT_K_SEL1 loads comm from the IMA step ROM at count2: OUT_K_SEL0
+//          0 = low byte, 1 = high byte; without OUT_K_SEL1 the load is preload / K[OUT_K_SEL0] as configured)
+//     4    count1_comm (OUT_COUNT1_CLEAR_LOAD loads count1 from comm: zero-extended, or with OUT_K_SEL0
+//          shifted in below the old low three bytes)
+//     5    cnt_acc8 (counter mode: adds wrap at 8 bits and crc_ok is the carry out of the last add)
 //     9    shift_dir        10 shift_wide      11 count32        12 count3_en (pin_out[3] is count3's
 //          second command bit; was count2_dec_en, whose output the sky25a PRISM shared with a pin)
 //     13   latch_en         14 count_up        15 wrap_preload   16 shift_load_one
@@ -157,7 +162,9 @@
 //     12   OUT_CRC_CLEAR      13  OUT_CRC_UPDATE       14  OUT_HOST_INTERRUPT
 //     15   OUT_SEMA_CLEAR (fractured) / OUT_FIFO_PUSH_POP (unfractured, shard 0: which FIFO bit 5 strobes)
 //     16   OUT_COMM_LOAD      17  OUT_LOAD_CRC (selected shifter <= CRC; through comm one byte per load)
-//          (counter mode, CFG3[10]: 12 = preset, 13 = count up, 17 = count down)
+//          (counter mode, CFG3[10], {12, 13, 17}: 100 preset, 010 count up, 001 count down, 011 export
+//          comm <= count byte {OUT_K_SEL1, OUT_K_SEL0} (whatever shift_wide), 110 count += count1,
+//          101 count -= count1, 111 preset; prism_crc.v)
 //     18   OUT_K_SEL0 (constant select bit 0 for OUT_COMM_LOAD with CFG0[30])
 //     19   OUT_SEMA_SET (fractured) / OUT_FLAG2 (value OUT_LATCH stores in flag2 with CFG0[29])
 //     20   OUT_K_SEL1 (constant select bit 1)
@@ -296,6 +303,8 @@ module tqvp_prism
 
     // CFG0 bits used here (the rest live in prism_datapath.v)
     localparam  CFG_MSHIFT_EN         = 2;    // comm shifts {out20, out18} + 1 bits per OUT_SHIFT, from pins
+    localparam  CFG_COMM_ROM          = 3;    // OUT_COMM_LOAD + OUT_K_SEL1: comm <= step ROM [count2] byte OUT_K_SEL0
+    localparam  CFG_CNT_ACC8          = 5;    // counter mode: 8-bit accumulator, crc_ok = carry (prism_crc.v)
                                               // shift_in_sel .. shift_in_sel + 3 (PIO-like, 4n)
     localparam  CFG_LATCH_IN_OUT      = 7;
     localparam  CFG_SHIFT_WIDE        = 10;
@@ -425,6 +434,11 @@ module tqvp_prism
     wire [32*SHARDS-1:0] cfg1_v;
     wire [32*SHARDS-1:0] cfg2_v;
     wire [32*SHARDS-1:0] cfg3_v;
+    // The IMA ADPCM step ROM (prism_step_rom.v), one for both shards: read at
+    // the count2 of the shard whose CFG0[3] is set (shard 0 first)
+    wire [6:0]           rom_idx;
+    wire [14:0]          rom_step;
+    prism_step_rom i_rom ( .idx ( rom_idx ), .step ( rom_step ) );
     wire [32*SHARDS-1:0] preload2_v;
     wire [32*SHARDS-1:0] const_v;
     wire [32*SHARDS-1:0] ctab_v;
@@ -890,6 +904,8 @@ module tqvp_prism
             wire                      dma_end_s = dma_en && (dma_chain ? (s == 0) : (dma_shard == (s == 1)));  // its host interrupt ends the DMA's frames
             wire                      lf_empty, lf_full, lf_ae, lf_af;
             assign comm_load_data = ctab[CT_EN]           ? lf_head :          // the constant table's row
+                                    (cfg0[CFG_COMM_ROM] & out_s[OUT_K_SEL1]) ?            // the step ROM, a byte at a time
+                                        (out_s[OUT_K_SEL0] ? {1'b0, rom_step[14:8]} : rom_step[7:0]) :
                                     cfg0[CFG_COMM_LOAD_K] ? k_sel   : preload[7:0];
             wire [31:0]               crc_value, crc_out;
             wire                      crc_ok;
@@ -1059,6 +1075,7 @@ module tqvp_prism
                 .o_fifo_pop       ( out_s[OUT_FIFO_WR_RD] & pop_dir & !stuff_event ),
                 .fifo_data        ( pop_head                           ),
                 .o_load_crc       ( out_s[OUT_LOAD_CRC] & !cnt_en & !stuff_event ),    // counter mode: OUT_LOAD_CRC only counts down
+                .o_export         ( cnt_en & out_s[OUT_LOAD_CRC] & out_s[OUT_CRC_UPDATE] & !out_s[OUT_CRC_CLEAR] & !stuff_event ),
                 .crc_data         ( crc_out                            ),
                 .crc_byte         ( crc_byte                           ),
                 .comm_load_data   ( comm_load_data                     ),
@@ -1169,6 +1186,9 @@ module tqvp_prism
                 .xor_out      ( cfg0[CFG_CRC_XOR_OUT]            ),
                 .poly         ( crc_poly                         ),
                 .expected     ( crc_exp                          ),
+                .addend       ( count1                           ),
+                .acc8         ( cfg0[CFG_CNT_ACC8]               ),
+                .ksel         ( {out_s[OUT_K_SEL1], out_s[OUT_K_SEL0]} ),
                 .wr           ( prism_wr && win && shard_off == SH_CRC ),
                 .wr_data      ( data_in                          ),
                 .value        ( crc_value                        ),
@@ -1797,6 +1817,8 @@ module tqvp_prism
             end
         end
     endgenerate
+    assign rom_idx = cfg0_v[CFG_COMM_ROM] ? counts_v[6:0] : counts_v[32*(SHARDS-1) +: 7];
+
 
     assign user_interrupt = irq_v;
 

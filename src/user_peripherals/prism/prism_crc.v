@@ -27,6 +27,20 @@
 // FLAGS[10] read "count >= compare"; the host reads / presets the count at
 // CRC and sets the compare value at CRC_EXPECTED.  The LFSR, the polynomial
 // and the width are idle (crc_mode must be 0).
+//
+// Counter paths (2026-12-23, the four additions for arithmetic chromas):
+// the three strobes together select more than step / preset.  In counter
+// mode {clear, update, consume} =
+//   000 hold            001 - 1                010 + 1
+//   011 export: comm <= value byte {ksel}, the count unchanged (the
+//       datapath's o_export takes out_byte, whatever shift_wide selects)
+//   100 preset          101 value -= addend    110 value += addend
+//   111 preset
+// addend is the shard's count1, so a chroma adds or subtracts a number it
+// loaded (from PRELOAD, comm or the step ROM) in one clock.  acc8 (CFG0[5])
+// makes the adds wrap at 8 bits and `ok` the carry out of the last add (a
+// first-order sigma-delta modulator: add the sample every tick, the carry is
+// the output bit); without it `ok` stays the compare.
 
 `default_nettype none
 
@@ -46,6 +60,9 @@ module prism_crc #( parameter COUNTER = 1 )    // 1: build the up / down counter
     input  wire        xor_out,           // complement out_value
     input  wire [31:0] poly,
     input  wire [31:0] expected,
+    input  wire [31:0] addend,            // counter mode: count1, added / subtracted with clear + update / consume
+    input  wire        acc8,              // counter mode: 8-bit accumulator, ok = carry of the last add
+    input  wire  [1:0] ksel,              // counter mode export: which byte of the count out_byte shows
     input  wire        wr,                // host preset of the register
     input  wire [31:0] wr_data,
 
@@ -72,15 +89,50 @@ module prism_crc #( parameter COUNTER = 1 )    // 1: build the up / down counter
                            mode == 2'd2 ? value[15:8]  :
                            mode == 2'd3 ? value[31:24] : value[7:0];
     wire [31:0] consumed = reflect ? {8'h0, value[31:8]} : {value[23:0], 8'h0};
-    assign out_byte  = xor_out ? ~first : first;
-
-    // Counter mode: one adder (+1 / -1 as +0xFFFFFFFF) and an unsigned compare
     wire        cnt_on   = (COUNTER != 0) && count_en;
-    wire        cnt_step = update ^ consume;     // both or neither: hold
-    wire [31:0] cnt_next = value + (consume ? 32'hFFFF_FFFF : 32'h0000_0001);
-    wire        cnt_ge   = cnt_on && (value >= expected);
+    assign out_byte  = cnt_on ? value[8*ksel +: 8] : (xor_out ? ~first : first);
 
-    assign ok        = cnt_on ? cnt_ge : (mode != 2'd0) && ((value & mask) == (expected & mask));
+    // Counter mode: one adder (+1 / -1 as +0xFFFFFFFF, or +/- the addend with
+    // clear) and an unsigned compare; acc8 keeps the low byte and the carry
+    wire        cnt_step = update ^ consume;     // both or neither: hold (both = export)
+    wire        cnt_addsub = cnt_on && clear && cnt_step;
+    // The strobes arrive late (they are the FSM's Mealy outputs), so the
+    // sums are formed early from the registers and only the choice is late:
+    // value +/- 1 as before, value + addend, value - addend; acc8 masks the
+    // operands to a byte and takes the carry out of bit 7
+    // (four separate adders and an AND-OR select on one-hot late strobes: a
+    // ?: select lets yosys' opt_share move the mux in front of ONE shared
+    // adder, which put the 32-bit carry chain after the strobes again)
+    wire [31:0] add_m    = acc8 ? {24'h0, addend[7:0]} : addend;
+    wire [31:0] sub_m    = acc8 ? {24'h0, 8'd0 - addend[7:0]} : 32'd0 - addend;
+    wire [31:0] val_m    = acc8 ? {24'h0, value[7:0]}  : value;
+    wire [32:0] sum_inc  = {1'b0, val_m} + 33'h0_0000_0001;
+    wire [32:0] sum_dec  = {1'b0, val_m} + 33'h0_FFFF_FFFF;
+    wire [32:0] sum_add  = {1'b0, val_m} + {1'b0, add_m};
+    wire [32:0] sum_sub  = {1'b0, val_m} + {1'b0, sub_m};
+    wire        sel_inc  = !cnt_addsub & !consume;   // used under cnt_step only: exactly one of update / consume
+    wire        sel_dec  = !cnt_addsub &  consume;
+    wire        sel_add  =  cnt_addsub & !consume;
+    wire        sel_sub  =  cnt_addsub &  consume;
+    wire [32:0] cnt_sum  = ({33{sel_inc}} & sum_inc) | ({33{sel_dec}} & sum_dec) |
+                           ({33{sel_add}} & sum_add) | ({33{sel_sub}} & sum_sub);
+    wire [31:0] cnt_next = acc8 ? {24'h0, cnt_sum[7:0]} : cnt_sum[31:0];
+    wire        cnt_ge   = cnt_on && (value >= expected);
+    reg         carry;                           // acc8: carry out of the last add (no borrow on a subtract)
+
+    assign ok        = cnt_on ? (acc8 ? carry : cnt_ge) : (mode != 2'd0) && ((value & mask) == (expected & mask));
+
+    always @(posedge clk or negedge rst_n)
+    begin
+        if (!rst_n)
+            carry <= 1'b0;
+        else if (!enable || !cnt_on)
+            carry <= 1'b0;
+        else if (clear && !cnt_addsub)
+            carry <= 1'b0;
+        else if (cnt_step)
+            carry <= cnt_sum[8];
+    end
 
     always @(posedge clk or negedge rst_n)
     begin
@@ -90,7 +142,7 @@ module prism_crc #( parameter COUNTER = 1 )    // 1: build the up / down counter
             value <= 32'h0;
         else if (wr)
             value <= wr_data & mask;
-        else if (clear)
+        else if (clear && !cnt_addsub)
             value <= init;
         else if (cnt_on)
         begin

@@ -886,3 +886,42 @@ class Ps2Device(Model):
             if self.queue and not hd:
                 await self._to_host(self.queue.pop(0))
                 await self._tick(2 * self.half)
+
+
+class RcIntegrator(Model):
+    ''' The sigma-delta ADC chroma's external network: Vin through R1 and
+        the feedback pin uo_out[pin] through R2 (R1 = R2) into one capacitor,
+        and a comparator with its threshold at Vdd / 2 on ui_in[comp].  One
+        Euler step per clock: dv = ((Vin - v) + (Vfb - v)) / tau with tau =
+        R C in clocks.  The node starts at the threshold (the loop's resting
+        point), so a run needs no settling time.  `fb_ones` counts the clocks
+        the feedback pin was high, `comp_ones` the clocks the comparator was
+        high, since the last mark(). '''
+
+    def __init__(self, dut, vin, tau=1000.0, vdd=3.3, pin=1, comp=2):
+        super().__init__(dut)
+        self.vin, self.tau, self.vdd = vin, tau, vdd
+        self.pin, self.comp = pin, comp
+        self.v = vdd / 2
+        self.vmin = self.vmax = self.v
+        self.fb_ones = self.comp_ones = self.n = 0
+
+    def mark(self):
+        self.fb_ones = self.comp_ones = self.n = 0
+        self.vmin = self.vmax = self.v
+
+    def ripple(self):
+        return self.vmax - self.vmin
+
+    async def run(self):
+        while True:
+            await RisingEdge(self.dut.clk)
+            fb = (_uo_out(self.dut) >> self.pin) & 1
+            self.v += ((self.vin - self.v) + (self.vdd * fb - self.v)) / self.tau
+            c = 1 if self.v > self.vdd / 2 else 0
+            self.dut.ui_in[self.comp].value = c
+            self.fb_ones += fb
+            self.comp_ones += c
+            self.n += 1
+            self.vmin = min(self.vmin, self.v)
+            self.vmax = max(self.vmax, self.v)

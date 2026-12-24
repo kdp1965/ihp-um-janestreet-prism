@@ -27,12 +27,12 @@ From `changes.md` item 12, with the spares filled in as suggestions.
 | 9 | OUT_COUNT2_INC | alone: count2 + 1; with bit 10: clear count2 (4b.1) |
 | 10 | OUT_COUNT2_DEC | alone: count2 - 1; with bit 9: clear |
 | 11 | OUT_COUNT3 | count3 command bit 0: alone + 1; with pin_out[3] under CFG0[12]: limit <= comm (4b.1; was OUT_COUNT2_CLEAR) |
-| 12 | OUT_CRC_CLEAR | reset CRC to init value (counter mode: preset the count, 0 or all ones) |
-| 13 | OUT_CRC_UPDATE | feed the shifter's current bit (or byte) into the CRC (counter mode: count + 1) |
+| 12 | OUT_CRC_CLEAR | reset CRC to init value (counter mode: preset the count, 0 or all ones; with bit 13 or 17: count += / -= count1, 4b.14) |
+| 13 | OUT_CRC_UPDATE | feed the shifter's current bit (or byte) into the CRC (counter mode: count + 1; with bit 17: export a byte of the count into comm, 4b.14) |
 | 14 | OUT_HOST_INTERRUPT | set the shard's sticky interrupt flag once per assertion (edge-detected in the peripheral, not re-armed every clock the state persists); two interrupt lines to the host, one per shard |
 | 15 | OUT_SEMA_CLEAR / OUT_FIFO_PUSH_POP | fractured: clear the semaphore the other shard set for us (setting it towards the other shard rides on OUT_SEMA_SET).  Unfractured (shard 0): bit 5 strobes FIFO A (0) or FIFO B (1), i.e. push / pop with A = RX, B = TX; see 4b |
 | 16 | OUT_COMM_LOAD | load comm from preload[7:0], or from constant K[{out20, out18}] with CFG0[30] (4h) |
-| 17 | OUT_LOAD_CRC | load the selected shifter from the CRC: the wide shifter takes all 32 bits, comm takes one byte per load in wire order and the CRC advances to the next byte (4h); counter mode: count - 1, no shifter load |
+| 17 | OUT_LOAD_CRC | load the selected shifter from the CRC: the wide shifter takes all 32 bits, comm takes one byte per load in wire order and the CRC advances to the next byte (4h); counter mode: count - 1, no shifter load (with bit 13: export, with bit 12: count -= count1, 4b.14) |
 | 18 | OUT_K_SEL0 | constant select bit 0 for OUT_COMM_LOAD when CFG0[30] is set (4h) |
 | 19 | OUT_SEMA_SET / OUT_FLAG2 | fractured: set the sticky semaphore seen by the other shard.  Also the value OUT_LATCH stores in flag2 with CFG0[29] (4h) |
 | 20 | OUT_K_SEL1 | constant select bit 1 (4h) |
@@ -59,7 +59,7 @@ features take 16 and up.
 | 16-19 | slots, default in_prev[3:0] | input slots (4h): CFG2 picks in_prev[k], a comm bit, comm == K3 or flag2; default = the edge-capture flops (sources CFG1[15:0], see 4g) |
 | 20 | fifo flag slot E | own FIFO: empty by default; CFG1[25:24] selects almost-empty / full / almost-full |
 | 21 | fifo flag slot F | own FIFO: full by default; CFG1[27:26] selects almost-full / empty / almost-empty |
-| 22 | crc_ok | CRC residue equals the expected / magic value; counter mode (CFG3[10]): count >= CRC_EXPECTED, unsigned |
+| 22 | crc_ok | CRC residue equals the expected / magic value; counter mode (CFG3[10]): count >= CRC_EXPECTED, unsigned, or with CFG0[5] the carry of the last add (4b.14) |
 | 23 | count1_wrap | count1 rolled over (count-up natural mode) |
 | 24 | sema_in | sticky semaphore set by the other shard's OUT_SEMA_SET, cleared by this shard's OUT_SEMA_CLEAR (same-cycle winner = CFG0[24]); implemented Phase 2 |
 | 25 | other_shard_halt | the other shard is halted (debugger); implemented Phase 2 |
@@ -79,8 +79,10 @@ CFG0 (existing layout, extended):
 | bits | name | notes |
 |---|---|---|
 | 1:0 | shift_in_sel | which ui_in feeds the shifter |
-| 2 | mshift_en | multi-bit comm shift: {out20, out18} + 1 bits per OUT_SHIFT from pins shift_in_sel .. + 3, section 4r (bits 5:3 spare) |
-| 5:4 | cond_out_sel | which uo_out carries cond_out[0] |
+| 2 | mshift_en | multi-bit comm shift: {out20, out18} + 1 bits per OUT_SHIFT from pins shift_in_sel .. + 3, section 4r |
+| 3 | comm_rom | OUT_COMM_LOAD with OUT_K_SEL1 loads comm from the IMA step ROM at count2 (OUT_K_SEL0: high byte), 4b.14 |
+| 4 | count1_comm | OUT_COUNT1_CLEAR_LOAD loads count1 from comm, zero-extended or (OUT_K_SEL0) shifted in as the low byte, 4b.14 |
+| 5 | cnt_acc8 | counter mode: the adds wrap at 8 bits and crc_ok is the carry of the last add, 4b.14 |
 | 6 | load4 | 8-bit comm load from preload (renamed in item 2 cleanup) |
 | 7 | latch_in_out | in[13:12] = latched outputs instead of latched inputs |
 | 8 | shift_en | |
@@ -1287,6 +1289,54 @@ the receiver keeps up with that in the loopback.  Not in v1:
 residue bits (frames that are not whole bytes report a bad FCS), address
 filtering, the 32-bit FCS, NRZI, an abort on transmit underrun, mark idle
 and an external clock on the transmit side.
+
+### 4b.14 Counter paths: add, export, load from comm, step ROM (2026-12-23)
+
+The ADPCM, sigma-delta and PRBS chromas of 2026-12-23 (docs/notes in the
+chroma worktrees) ran into the same wall three times: a number in a
+counter could not reach comm or the FIFO, a number in comm could not reach
+a counter, and the only arithmetic was counting by one (an IMA decoder
+cost one clock per LSB the predictor moved, 36 to 61454 clocks a sample).
+Four additions, all in the CRC register's counter mode (CFG3[10]) and the
+count1 load, close them for about 320 cells (210 of them the ROM):
+
+* **count += / -= count1** (`prism_crc.v`): OUT_CRC_CLEAR together with
+  OUT_CRC_UPDATE adds count1 to the count, with OUT_LOAD_CRC subtracts it,
+  one clock, 32 bits, wrapping; clear alone (or all three strobes) still
+  presets, UPDATE / LOAD_CRC alone still count by one.  count1 is 24 or 32
+  bits per CFG0[11] and can be loaded from PRELOAD, the sampler preset,
+  the CRC register or now comm.
+* **export** (`prism_crc.v`, `prism_datapath.v`): OUT_LOAD_CRC with
+  OUT_CRC_UPDATE (no clear) loads comm from byte {OUT_K_SEL1, OUT_K_SEL0}
+  of the count, the count unchanged, whatever shift_wide selects (the
+  ADPCM chroma halves count1 with the wide shifter and still exports), so a
+  result goes to the FIFO one byte per push and from
+  there to the host or the RX DMA (4y): an ADC window count, a decoded
+  sample, a measured width.
+* **count1 <= comm** (CFG0[4], `prism_datapath.v`): OUT_COUNT1_CLEAR_LOAD
+  in load mode takes comm, zero-extended, or with OUT_K_SEL0 shifted in
+  below the old low three bytes, so bytes popped from a TX FIFO assemble a
+  16- or 24-bit value (a streamed delay, a sample for the accumulator).
+  The sampler's timer load (CFG3[27], k = 0) shares the path; do not
+  combine the two.
+* **step ROM** (CFG0[3], `prism_step_rom.v`): the 89-entry IMA ADPCM step
+  table, one for both shards, read at the count2 of the shard whose
+  CFG0[3] is set (shard 0 first).  OUT_COMM_LOAD with OUT_K_SEL1 loads its
+  low (OUT_K_SEL0 = 0) or high byte into comm; without OUT_K_SEL1 the load
+  is PRELOAD[7:0] or K[OUT_K_SEL0] per CFG0[30], so a chroma keeps two
+  constants.  Index 89 and above read the last entry.
+* **acc8** (CFG0[5]): the adds wrap at 8 bits and crc_ok (input 22,
+  FLAGS[10]) is the carry out of the last add (a subtract's "no borrow"),
+  cleared by a preset: a first-order sigma-delta modulator is one state
+  that adds the sample from count1 every tick and puts input 22 on a pin.
+
+Strobe codes in counter mode, {OUT_CRC_CLEAR, OUT_CRC_UPDATE, OUT_LOAD_CRC}:
+000 hold, 001 - 1, 010 + 1, 011 export, 100 preset, 101 -= count1,
+110 += count1, 111 preset.  Outside counter mode nothing changed (clear
+has priority as before).  `chroma_cnt_paths` / `test_cnt_paths` run every
+path against a model: two FIFO bytes into count1, add or subtract, the
+four bytes of the count and the two of the table entry pushed into FIFO A,
+and the acc8 carry on crc_ok and uo_out[1].
 
 ## 4c. Host software (item 11, Phase 5)
 
