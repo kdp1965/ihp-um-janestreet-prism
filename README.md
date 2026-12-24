@@ -21,8 +21,73 @@ PRISM stands for **Programmable Reconfigurable Indexed State Machine**.  A
 loaded protocol is called a **chroma**, and each of PRISM's two halves is a
 **shard**.
 
+## Chromas at a glance
+
+Every chroma in `chromas/`: its state count, how it occupies the machine
+("one shard" fits beside another chroma with PRISM fractured; "unfractured"
+takes shard 0 with both FIFOs; a pair is two chromas that run together, one
+per shard) and how far it has been verified.  Every chroma passes its RTL
+test and, where the test does not probe internal signals, the same test at
+gate level; "FPGA" means it has also run on the Arty A7 build against real
+hardware.  49 chromas (7 of them unit tests of the datapath), 12 verified on
+the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
+[docs/chroma_verification_log.md](docs/chroma_verification_log.md).
+
+| Chroma | States | Machine | Verified |
+| --- | ---: | --- | --- |
+| `uart_tx` | 10 | one shard | simulation |
+| `uart_rx` | 5 | one shard | simulation |
+| `spislave` | 7 | one shard | simulation |
+| `spi_master` | 16 | unfractured | simulation |
+| `i2c_master` | 25 | unfractured | simulation |
+| `i2c_slave` | 13 | unfractured | simulation |
+| `onewire` | 16 | unfractured | simulation |
+| `ws2812` | 8 | one shard | simulation |
+| `encoder` | 5 | one shard | FPGA: EC11 rotary encoder on the test board, count-exact over eight revolutions |
+| `gpio24` | 7 | one shard | simulation |
+| `pio` | 5 | unfractured | simulation |
+| `usb_ls` | 32 | unfractured | FPGA: enumerated by a Mac, nsh console over vendor requests |
+| `usb_fs` | 32 | unfractured | FPGA: enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM |
+| `usb_fs_host` | 24 | unfractured | FPGA: FTDI cable loopback, thumb drive boot sector, keyboard + mouse dongle under NuttX |
+| `usb_ls_host` | 24 | unfractured | simulation (no low-speed device on the bench) |
+| `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet under NuttX |
+| `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
+| `can_tx` | 13 | one shard; pair with can_rx | simulation |
+| `can_rx` | 12 | one shard; pair with can_tx | simulation |
+| `hdlc_tx` | 11 | one shard | simulation |
+| `hdlc_rx` | 10 | one shard | simulation |
+| `lin_slave` | 31 | unfractured | simulation |
+| `m1553_rx` | 13 | fractured pair with m1553_tx | simulation |
+| `m1553_tx` | 13 | fractured pair with m1553_rx | simulation |
+| `jtag_master` | 14 | unfractured | simulation |
+| `swd_host` | 20 | unfractured | simulation |
+| `ps2_host` | 16 | one shard | FPGA: mouse on the test board; loses a frame in four to CLK crosstalk, see ps2_host_deb |
+| `ps2_host_deb` | 24 | unfractured | FPGA: mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 |
+| `spw_tx` | 15 | one shard; link with spw_rx | simulation |
+| `spw_rx` | 15 | one shard; link with spw_tx | simulation |
+| `vga_px` | 6 | one shard; always with vga_ln | FPGA: 160 x 120 on a monitor from the Tiny VGA Pmod, checked by a second board |
+| `vga_ln` | 5 | one shard; always with vga_px | FPGA: as vga_px |
+| `adpcm` | 30 | unfractured | FPGA: decodes clips from flash bit-exactly against the Python model |
+| `sddac` | 5 | one shard | simulation |
+| `sddac2` | 5 | one shard | FPGA: PDM at 60 Mb/s into the audio Pmod, spectra measured with a Saleae |
+| `sdadc` | 2 | one shard | simulation |
+| `sdadc2` | 6 | one shard | simulation |
+| `prbs_gen` | 6 | one shard; pair with prbs_chk | simulation |
+| `prbs_chk` | 7 | one shard; pair with prbs_gen | simulation |
+| `mfm_flux` | 5 | one shard | simulation, on real KryoFlux / SCP flux captures |
+| `mfm_play` | 10 | one shard | simulation, on real flux captures |
+| `mfm_dec` | 16 | one shard | simulation, on real flux captures |
+| `fifo_loop` | 3 | unit test | simulation |
+| `edge` | 3 | unit test | simulation |
+| `const_tab` | 14 | unit test | simulation |
+| `counter` | 7 | unit test | simulation |
+| `count3` | 9 | unit test | simulation |
+| `cnt_paths` | 24 | unit test | simulation |
+| `spw_fct_stub` | 3 | unit test | simulation |
+
 ## Contents
 
+- [Chromas at a glance](#chromas-at-a-glance)
 - [Why it exists](#why-it-exists)
 - [What is on the chip](#what-is-on-the-chip)
 - [How PRISM runs a state machine](#how-prism-runs-a-state-machine)
@@ -250,7 +315,7 @@ chroma's header comment lists what it expects;
 
 ## The chroma library
 
-Thirty-one chromas are in `chromas/`.  Each has a simulation test against
+Forty-nine chromas are in `chromas/` (the table [at the top](#chromas-at-a-glance) lists them all).  Each has a simulation test against
 a model of the device at the other end of the wire.  Details of every one,
 with pins, datapath use and how it was verified, are in
 **[docs/chromas.md](docs/chromas.md)**.
