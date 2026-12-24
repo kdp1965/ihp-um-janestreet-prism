@@ -266,14 +266,17 @@ The compiler is a Yosys backend,
 
 ```
 cd chromas
-make yosys      # once: fetch and build the compiler
-make            # compile every chroma
+make yosys      # once: fetch and build the compiler (or YOSYS_DIR=<checkout>)
+make            # compile every chroma whose source changed
+make check      # recompile them all and diff against the checked-in outputs
 ```
 
 For each chroma it checks that every state fits the hardware (six inputs,
 two decisions) and writes the state table as a C array, a Python list and
 a readable listing in `chromas/output/`, with the configuration and pin
-words the chroma declared.
+words the chroma declared.  Every chroma compiles against the one hardware
+description, `chromas/tinyqv32.cfg`; a fractured chroma is a 32-state
+table whose lowest 16 states the loader puts into one bank.
 
 ### 3. Load it and run it
 

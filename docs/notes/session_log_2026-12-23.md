@@ -369,3 +369,16 @@ local_build <- runs/rs2/final (20 files), local_build/gds/info.yaml <- info.yaml
 recipe (SRAM positions, walls, keep-outs, screens, CALVIN_FL, //rs1 //rs2 //cnt4 notes, //srams //art rewritten);
 docs/notes/librelane31_recipe.md gets the rs2 column.  Then main fast-forwarded to cnt-paths (the main worktree's
 uncommitted ps2 edits were already in cnt-paths: stashed there, not lost).  Nothing pushed.
+
+## config.json run notes -> docs/hardening.md; chromas/Makefile (2026-12-24, user)
+
+16 "//" run notes (layout, swap, rsz, keepout_width, la, col, cand4, hold60, scr60, latch..latch4_usb, cnt4,
+rs1, rs2) moved out of src/config.json into docs/hardening.md "Run notes" (oldest first); the kept comments
+(//1, //rsz one-liner, // padding, //stripes, //illegal_overlap, //srams, //art, //3.1, //TIMING_VIOLATION_CORNERS)
+explain only the values beside them, //runs points at the doc; hardening.md's floorplan text brought to rs2
+(latch CFGMEM, right-edge stack).  chromas: FINDING - all 49 outputs record "Config: tinyqv32.cfg" and a scratch
+recompile with the current yosys-prism (349610727) reproduces all 196 files byte for byte; the fractured chromas
+never used tinyqv32_shard.cfg (a 32-state table, bank_rows takes the lowest 16).  Makefile rewritten: grouped
+pattern rule into output/ (the old one targeted ./%.lst so it rebuilt everything every time), per-chroma CFG_x hook,
+make check (scratch recompile + diff), YOSYS_DIR falls back to ~/Documents/Other/TinyTapeout/TinyQV/yosys-prism;
+tinyqv.cfg, tinyqv16.cfg, tinyqv_lut3.cfg, tinyqv32_shard.cfg deleted (nothing referenced them).  Not committed.
