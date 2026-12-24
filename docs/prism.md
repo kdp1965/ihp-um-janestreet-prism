@@ -912,7 +912,7 @@ the far end:
 | hdlc_rx, hdlc_tx | synchronous HDLC: flags, zero insertion / deletion counted in count2, CRC-16 / X.25 |
 | jtag_master | JTAG controller: TAP walks and IR / DR scans from FIFO B, TDO back into FIFO A |
 | swd_host | ARM SWD host: requests, turnarounds, the ACK, reads and writes |
-| ps2_host | PS/2 port: receives a keyboard's or mouse's bytes and sends it commands |
+| ps2_host, ps2_host_deb | PS/2 port: receives a keyboard's or mouse's bytes and sends it commands; the 24-state ps2_host_deb qualifies every CLK edge against count2 (still low COMPARE clocks later) and rode out the test board's DATA-to-CLK crosstalk with a mouse, where ps2_host lost a byte in four |
 | spw_tx, spw_rx | SpaceWire link, the passive end: Data-Strobe on the sampler, NULLs, FCT credit over the semaphore, the errors and the restart, the link started by the chromas themselves |
 | vga_px, vga_ln | 160 x 120 RGB222 frame buffer at 640 x 480 timing on the Tiny VGA PMOD, the lines fetched from the PSRAM by the TX DMA and replayed from the SRAM FIFO |
 | fifo_loop, edge, const_tab, counter, count3 | unit tests of the two-FIFO mode, the edge capture, the constant table, the counter mode and count3 |

@@ -43,7 +43,13 @@ from user_peripherals.prism.chroma_spw_fct_stub import *
 from user_peripherals.prism.chroma_spw_rx import *
 from user_peripherals.prism.chroma_swd_host import *
 from user_peripherals.prism.chroma_ps2_host import *
+from user_peripherals.prism.chroma_ps2_host_deb import *
 from user_peripherals.prism.chroma_vga_px import *
+from user_peripherals.prism.chroma_prbs_gen import *
+from user_peripherals.prism.chroma_prbs_chk import *
+from user_peripherals.prism import prbs_model as prbs
+from user_peripherals.prism.chroma_sdadc import *
+from user_peripherals.prism.chroma_sddac import *
 from user_peripherals.prism.chroma_vga_ln import *
 from user_peripherals.prism.chroma_hdlc_rx import *
 from user_peripherals.prism.chroma_hdlc_tx import *
@@ -4249,15 +4255,20 @@ class Ps2HostTest(PrismTest):
         acknowledge and its 0xFA reply, a device that does not acknowledge,
         no device at all (timer 2), and a command while the device sends. '''
     name = "ps2_host Chroma (PS/2 keyboard / mouse port)"
+    CHROMA = (chroma_ps2_host, chroma_ps2_host_ctrlReg, chroma_ps2_host_pinmuxReg)
+    COMPARE = None                                    # the glitch-rejecting chroma's qualifying time
     HALF = 32                                         # the device's half clock period, in clocks
     TIMEOUT = 256                                     # CLK low for a request; no clock inside a frame
     FIRST = 2000                                      # the device's first clock after a request
 
     async def run(self):
         tqv, bench, dut, HALF = self.tqv, self.bench, self.dut, self.HALF
+        chroma, ctrl_reg, pinmux_reg = self.CHROMA
         await tqv.write_byte_reg(REG_HOST, 0x00)
         dev = self.start(Ps2Device(dut, HALF, hold=100, first=300, reply=0xFA))
-        wait1 = can.state_with_default_output(chroma_ps2_host, 2)             # the state that drives pin_out[2]
+        wait1 = can.state_with_default_output(chroma, 2)                      # the state that drives pin_out[2]
+        if self.COMPARE is not None:
+            await tqv.write_byte_reg(REG_COMPARE, self.COMPARE)
         await tqv.write_word_reg(REG_CFG1, 8)                                 # in_prev0 <- host_in[0]
         await tqv.write_word_reg(REG_CFG2, 15 << 4)                           # input 17 = edge pending
         await tqv.write_word_reg(REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(2) | CFG3_SMP_FALL | CFG3_SMP_TIMER)
@@ -4267,7 +4278,7 @@ class Ps2HostTest(PrismTest):
         await tqv.write_word_reg(REG_PRELOAD2, (self.FIRST - 1) | T2_RELOAD | T2_STATE(wait1) | T2_ONESHOT)
         await tqv.write_byte_reg(REG_COUNT3, 0)
         await tqv.write_word_reg(REG_FIFO_ST, 0)
-        await bench.load_chroma(chroma_ps2_host, chroma_ps2_host_ctrlReg, chroma_ps2_host_pinmuxReg)
+        await bench.load_chroma(chroma, ctrl_reg, pinmux_reg)
         FRAME = 11 * 2 * HALF
 
         async def fifo():
@@ -4367,12 +4378,84 @@ class Ps2HostTest(PrismTest):
         assert await command(0xEE, clocks=FRAME + self.TIMEOUT + 300 + FRAME + 600)
         assert dev.received[-1] == (0xEE, True)
         assert await fifo() == [0x2A]
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await idle()
+
+        await self.crosstalk(dev, from_device, command, fifo, errors, idle)
         await bench.disable()
         await tqv.write_word_reg(REG_CFG3, 0)
         await tqv.write_word_reg(REG_CFG2, 0)
         await tqv.write_word_reg(REG_PRELOAD2, 0)
+        if self.COMPARE is not None:
+            await tqv.write_byte_reg(REG_COMPARE, 0)
         dut.ui_in[2].value = 0
         dut.ui_in[3].value = 0
+
+    GLITCH_VALUES = [0xAA, 0x55, 0x00, 0xFF, 0x1C, 0xF0, 0x81, 0x7E]
+
+    async def crosstalk(self, dev, from_device, command, fifo, errors, idle):
+        ''' The test board's crosstalk (a dip on CLK at every DATA fall) is
+            taken for a clock by this chroma: 0xAA arrives as 0x5A / 0x56 or
+            fails its checks.  chroma_ps2_host_deb (Ps2HostDebTest) is the
+            one that rejects it. '''
+        self.log("crosstalk: a 3-clock dip on CLK at every DATA fall is taken for a clock here")
+        dev.glitch = 3
+        before = await errors()
+        got = await from_device(self.GLITCH_VALUES)
+        assert got != self.GLITCH_VALUES or await errors() > before, "the dips did no harm: the model's glitch has no teeth"
+        self.log("  received %s, %d errors" % ([hex(v) for v in got], await errors() - before))
+        dev.glitch = 0
+        await self.tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await self.clocks(self.TIMEOUT + 100)                                 # a frame cut short times out
+        await self.tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await idle()
+
+
+class Ps2HostDebTest(Ps2HostTest):
+    ''' The glitch-rejecting PS/2 host (chroma_ps2_host_deb, 24 states):
+        everything the 16-state chroma does, then with the device model
+        coupling a dip onto CLK at every DATA fall, as the test board's
+        mouse does: every byte arrives right, the commands are acknowledged
+        through the dip at the acknowledge, and a dip longer than the
+        qualifying time is a clock again. '''
+    name = "ps2_host_deb Chroma (PS/2 host with CLK glitch rejection)"
+    CHROMA = (chroma_ps2_host_deb, chroma_ps2_host_deb_ctrlReg, chroma_ps2_host_deb_pinmuxReg)
+    COMPARE = 6                                       # the qualifying time, clocks: the dips are 3 and 5, DATA leads CLK by 16
+
+    async def crosstalk(self, dev, from_device, command, fifo, errors, idle):
+        tqv = self.tqv
+        for dip in (3, 5):
+            self.log("crosstalk: a %d-clock dip on CLK at every DATA fall; every byte is right" % dip)
+            dev.glitch = dip
+            before = await errors()
+            got = await from_device(self.GLITCH_VALUES)
+            assert got == self.GLITCH_VALUES, [hex(v) for v in got]
+            assert await errors() == before, "%d errors" % (await errors() - before)
+            await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+            await idle()
+
+        self.log("commands with the dip at the device's acknowledge, and its reply through the dips")
+        dev.glitch = 3
+        dev.reply = 0xFA                                                      # (the no-acknowledge section took it away)
+        for value in (0xF4, 0xFF):
+            assert await command(value), hex(value)
+            assert dev.received[-1] == (value, True), dev.received[-1]
+            await self.clocks(11 * 2 * self.HALF + 8 * self.HALF)
+            got = await fifo()
+            assert got == [0xFA], "reply %s, %d errors, state %d, device sent %d" % (got, await errors(), await self.bench.curr_state(), dev.sent)
+            await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+            await idle()
+
+        self.log("a dip that outlasts the qualifying time is a clock again (the limit)")
+        dev.glitch = self.COMPARE + 8                                         # the check comes COMPARE + the sampler's ~5 clocks after the dip starts
+        before = await errors()
+        got = await from_device(self.GLITCH_VALUES[:2])
+        assert got != self.GLITCH_VALUES[:2] or await errors() > before
+        dev.glitch = 0
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await self.clocks(self.TIMEOUT + 100)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await idle()
 
 
 class HdlcRxTest(PrismTest):
@@ -6092,3 +6175,551 @@ class SdPlotAdcTest(PrismTest):
         await tqv.write_word_reg(REG_FIFO_ST, 0)
         dut.ui_in[2].value = 0
         await bench.disable()
+
+
+class SdAdcTest(PrismTest):
+    """ chroma_sdadc: a first-order sigma-delta ADC on one input and one
+        output pin.  The RcIntegrator model is the external network (Vin
+        and the feedback pin through equal resistors into one capacitor,
+        the comparator at Vdd / 2 on ui_in[2]); the chroma feeds back the
+        complement of the comparator on uo_out[1] and steps count1 on every
+        comparator one; timer 2 (PRELOAD2 = N - 1) marks the N-clock
+        windows and the host interrupt.  Checks, against the model at five
+        input levels: every window is exactly N clocks (the IRQ-state
+        clocks, from the state trace); the count of ones per window is
+        Vin / Vdd * (N - 1) within a few counts and linear in Vin (slope
+        and intercept of a least-squares fit); the RC node stays within a
+        few mV of the threshold (the loop is closed); the host's view: the
+        interrupt flag per window and the COUNT1 difference over an exact
+        number of windows. """
+    name = "sigma-delta ADC chroma (first order, RC integrator model)"
+
+    class Peek:
+        """ shard 0's state and count1 every clock """
+        def __init__(self, dut):
+            prism = dut.user_project.i_peripherals.i_prism
+            self.clk = dut.clk
+            self.si = prism.i_prism.trace_si
+            self.count1 = prism.SH[0].count1
+            self.samples = []
+        async def _run(self):
+            while True:
+                await FallingEdge(self.clk)
+                try:
+                    self.samples.append((int(self.si.value), int(self.count1.value)))
+                except ValueError:
+                    self.samples.append((-1, 0))
+        def start(self):
+            self.task = cocotb.start_soon(self._run())
+        def stop(self):
+            self.task.kill()
+        def windows(self, first):
+            """ (clock, count1) at every IRQ-state clock from sample `first` on """
+            return [(k, s[1]) for k, s in enumerate(self.samples) if k >= first and s[0] == 1]
+
+    VDD = 3.3
+    TOL = 3           # counts: the first-order loop's bounded error plus the 3-clock loop delay (tau = 10000 clocks)
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        dut.ui_in[2].value = 0
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        await bench.load_chroma(chroma_sdadc, chroma_sdadc_ctrlReg, chroma_sdadc_pinmuxReg)
+        assert chroma_sdadc_ctrlReg & (1 << 11) and chroma_sdadc_ctrlReg & (1 << 14), "count1 32-bit, counting up"
+        peek = self.Peek(dut)
+        peek.start()
+        await self.clocks(10)
+
+        async def measure(vin, N, windows=4, settle=2, tau=10000.0):
+            """ the loop at vin with N-clock windows: (window lengths, counts per window, the model) """
+            rc = RcIntegrator(dut, vin, tau=tau, vdd=self.VDD)
+            rc.start()
+            await self.clocks(2000)                            # the node starts at the threshold: the limit cycle settles
+            await tqv.write_word_reg(REG_PRELOAD2, N - 1)      # the first tick N clocks from here
+            first = len(peek.samples)
+            rc.mark()
+            await self.clocks(N * (windows + settle + 1) + 4)
+            await tqv.write_word_reg(REG_PRELOAD2, 0)
+            rc.stop()
+            w = peek.windows(first)
+            gaps   = [b[0] - a[0] for a, b in zip(w, w[1:])]
+            counts = [(b[1] - a[1]) & 0xFFFFFFFF for a, b in zip(w, w[1:])]
+            assert len(counts) >= windows + settle, f"{len(counts)} windows seen, expected {windows + settle}"
+            return gaps, counts[settle:settle + windows], rc
+
+        self.log("five input levels, N = 1024: window length, count vs Vin / Vdd * (N - 1), the loop stays closed")
+        N = 1024
+        levels = [0.1, 0.25, 0.5, 0.75, 0.9]
+        means = []
+        for lv in levels:
+            gaps, counts, rc = await measure(lv * self.VDD, N)
+            exp = lv * (N - 1)
+            self.log(f"  Vin = {lv:.2f} Vdd: windows {gaps[:3]}... counts {counts} expected {exp:.1f}, "
+                     f"node ripple {rc.ripple() * 1000:.1f} mV, feedback high {rc.fb_ones / rc.n:.3f} of the clocks")
+            assert all(g == N for g in gaps), f"window lengths {gaps}, expected {N}"
+            for c in counts:
+                assert abs(c - exp) <= self.TOL, f"Vin {lv} Vdd: count {c}, expected {exp:.1f} +- {self.TOL}"
+            assert rc.ripple() < 0.05, f"RC node ripple {rc.ripple():.3f} V: the loop is not holding the threshold"
+            assert abs(rc.fb_ones / rc.n - (1 - lv)) < 0.01, "the feedback duty is not 1 - Vin / Vdd"
+            means.append(sum(counts) / len(counts))
+        # least-squares line through (level, mean count)
+        n = len(levels)
+        sx, sy = sum(levels), sum(means)
+        sxx = sum(x * x for x in levels)
+        sxy = sum(x * y for x, y in zip(levels, means))
+        slope = (n * sxy - sx * sy) / (n * sxx - sx * sx)
+        icpt  = (sy - slope * sx) / n
+        self.log(f"  linear fit: {slope:.1f} counts per Vdd (ideal {N - 1}), intercept {icpt:.2f} counts")
+        assert abs(slope - (N - 1)) <= 0.01 * (N - 1), f"slope {slope:.1f}, expected {N - 1} within 1 %"
+        assert abs(icpt) <= 2.0, f"intercept {icpt:.2f} counts"
+
+        self.log("N = 256 (8 bits, 234 kS/s at 60 MHz) at a quarter and half scale")
+        for lv in (0.25, 0.5):
+            gaps, counts, rc = await measure(lv * self.VDD, 256, windows=6)
+            exp = lv * 255
+            self.log(f"  Vin = {lv:.2f} Vdd: counts {counts} expected {exp:.1f}")
+            assert all(g == 256 for g in gaps), gaps
+            assert all(abs(c - exp) <= self.TOL for c in counts), (counts, exp)
+
+        self.log("the host's view: an interrupt per window, cleared by the host; COUNT1 reads the live total (N = 4096)")
+        N = 4096
+        rc = RcIntegrator(dut, 0.5 * self.VDD, tau=10000.0, vdd=self.VDD)
+        rc.start()
+        await self.clocks(2000)
+        await tqv.write_word_reg(REG_PRELOAD2, N - 1)           # (timer 2 ticks at once when started from 0)
+        await self.clocks(8)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        assert not await bench.irq(), "interrupt before the first window ended"
+        for _ in range(40):                                     # the first tick, within N clocks
+            if await bench.irq():
+                break
+        else:
+            assert False, "no interrupt at the end of the window"
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        assert not await bench.irq()
+        k1 = len(peek.samples)
+        c1 = await tqv.read_word_reg(REG_COUNT1)
+        await self.clocks(3 * N)
+        c2 = await tqv.read_word_reg(REG_COUNT1)
+        k2 = len(peek.samples)
+        assert await bench.irq(), "no interrupt during three windows"
+        trace = [c for _, c in peek.samples[k1:k2]]
+        assert c1 in trace and c2 in trace, "COUNT1 did not read the live total"
+        span = trace.index(c2) - trace.index(c1)                # clocks between the two reads
+        d = (c2 - c1) & 0xFFFFFFFF
+        exp = 0.5 * span * (N - 1) / N
+        self.log(f"  COUNT1 {c1:#x} -> {c2:#x}: {d} ones in {span} clocks (~{span / N:.2f} windows), expected {exp:.1f}")
+        assert abs(d - exp) <= 2 * self.TOL, (d, exp)
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        rc.stop()
+        peek.stop()
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        dut.ui_in[2].value = 0
+        await bench.disable()
+
+
+class SdDacTest(PrismTest):
+    """ chroma_sddac: an 8-bit PWM DAC on uo_out[2] fed from the shard's
+        FIFO, one sample per 256-clock period (timer 2), high for `sample`
+        clocks (count3 counts the clocks against a limit loaded from the
+        popped byte), idle at K0 when the FIFO is empty.  The pin is sampled
+        every clock and cut into periods at the LOAD / URLOAD clocks (the
+        state trace): every period is 256 clocks, its high time is the
+        sample (a 16-step ramp pushed before enabling, 0 and 255 included),
+        one pop per period, the idle level K0 = 0x80 before the first
+        sample and after the FIFO runs dry, the underrun interrupt once, a
+        64-sample sine streamed through FIFO32 with refills on the
+        almost-empty interrupt and no underrun, and a 512-clock period
+        (half the sample rate: count3 wraps, so the 256-clock carrier runs
+        twice per sample). """
+    name = "PWM audio DAC chroma (8-bit samples from the FIFO, 256-clock period)"
+
+    class Peek:
+        """ shard 0's state and the PWM pin every clock """
+        def __init__(self, dut, pin=2):
+            prism = dut.user_project.i_peripherals.i_prism
+            self.dut, self.pin = dut, pin
+            self.si = prism.i_prism.trace_si
+            self.samples = []
+        async def _run(self):
+            while True:
+                await FallingEdge(self.dut.clk)
+                try:
+                    si = int(self.si.value)
+                except ValueError:
+                    si = -1
+                self.samples.append((si, (_uo_out(self.dut) >> self.pin) & 1))
+        def start(self):
+            self.task = cocotb.start_soon(self._run())
+        def stop(self):
+            self.task.kill()
+        def periods(self, first):
+            """ From sample `first`: a list of (start clock, length, high clocks, idle) per
+                period, a period starting at every URLOAD (idle = True) or LOAD clock """
+            s = self.samples
+            starts = [k for k in range(first, len(s)) if s[k][0] in (1, 3)]      # compiled rows: URLOAD 1, LOAD 3
+            out = []
+            for a, b in zip(starts, starts[1:]):
+                # the pin is registered: it shows the state's cond_out one clock later
+                out.append((a, b - a, sum(x[1] for x in s[a + 1:b + 1]), s[a][0] == 1))
+            return out
+
+    K0 = 0x80
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        P = 256
+        await tqv.write_word_reg(REG_PRELOAD2, P - 1)
+        await tqv.write_word_reg(REG_CFG1, (4 << 16) | (3 << 26))     # input 21 = almost empty, count <= 4
+        await tqv.write_word_reg(REG_CONST, self.K0)                 # the idle level
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_word_reg(REG_CFG0, chroma_sddac_ctrlReg)     # TX FIFO: fill it before the FSM starts
+        await tqv.write_word_reg(REG_FIFO_ST, 0)
+        ramp = [17 * k for k in range(16)]                           # 0 .. 255
+        for b in ramp:
+            await tqv.write_byte_reg(REG_FIFO, b)
+        assert fifo_count(await tqv.read_word_reg(REG_FIFO_ST)) == 16
+        peek = self.Peek(dut)
+        peek.start()
+        t0 = len(peek.samples)
+        await bench.load_chroma(chroma_sddac, chroma_sddac_ctrlReg, chroma_sddac_pinmuxReg)
+        await self.clocks(P * 22)
+
+        self.log("a 16-step ramp: 256-clock periods, high time = sample, one pop per period, then the idle level")
+        per = peek.periods(t0)
+        data = [p for p in per if not p[3]]
+        idle = [p for p in per if p[3]]
+        self.log(f"  {len(per)} periods: {len(data)} samples {[p[2] for p in data]}, {len(idle)} idle")
+        assert [p[2] for p in data] == ramp, "the high times are not the ramp"
+        assert all(p[1] == P for p in per[1:]), f"period lengths {[p[1] for p in per[1:]]}"   # the first starts at enable
+        # the samples came out back to back, after one or more idle periods, then idle again at K0
+        k = per.index(data[0])
+        assert k >= 1 and all(p[3] for p in per[:k]), "samples before the first tick"
+        assert per[k:k + 16] == data, "idle periods among the samples"
+        assert all(p[3] and p[2] == self.K0 for p in per[k + 16:]), "not idle at K0 after the FIFO ran dry"
+        assert all(p[2] == self.K0 for p in per[1:k]), "the start is not the idle level"
+        assert await tqv.read_word_reg(REG_FIFO_ST) & 1, "FIFO not empty"
+        assert await bench.irq(), "no interrupt (almost empty, then the underrun)"
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await self.clocks(P * 4)
+        assert not await bench.irq(), "the underrun interrupt repeats while idle"
+
+        self.log("a 64-sample sine streamed through FIFO32, refilled on the almost-empty interrupt")
+        import math
+        sine = [int(round(128 + 100 * math.sin(2 * math.pi * k / 64))) for k in range(64)]
+        await tqv.write_word_reg(REG_CFG3, CFG3_FIFO32)
+        words = [sine[4 * k] | (sine[4 * k + 1] << 8) | (sine[4 * k + 2] << 16) | (sine[4 * k + 3] << 24) for k in range(16)]
+        t1 = len(peek.samples)
+        for w in words[:3]:
+            await tqv.write_word_reg(REG_FIFO32, w, sync=False)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        nxt = 3
+        while nxt < len(words):
+            if await bench.irq():
+                await tqv.write_byte_reg(REG_INT_CLR0, 0x80, sync=False)
+                for w in words[nxt:nxt + 2]:
+                    await tqv.write_word_reg(REG_FIFO32, w, sync=False)
+                nxt += 2
+        await self.clocks(P * 20)
+        per = peek.periods(t1)
+        data = [p for p in per if not p[3]]
+        self.log(f"  {len(data)} sample periods, high times {[p[2] for p in data]}")
+        assert [p[2] for p in data] == sine, "the high times are not the sine"
+        k = per.index(data[0])
+        assert per[k:k + 64] == data, "an idle period (underrun) inside the sine"
+        assert all(p[1] == P for p in per), [p[1] for p in per]
+        mean = [p[2] / P for p in data]
+        err = max(abs(m - s / P) for m, s in zip(mean, sine))
+        self.log(f"  mean level per period = sample / 256 exactly (max error {err:.4f}), e.g. {mean[:4]}")
+        assert err == 0
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+
+        self.log("a 512-clock period (PRELOAD2 = 511, half the sample rate): two 256-clock carrier cycles per sample")
+        await tqv.write_word_reg(REG_PRELOAD2, 511)
+        t2 = len(peek.samples)
+        for b in (10, 200, 255, 0):
+            await tqv.write_byte_reg(REG_FIFO, b, sync=False)
+        await self.clocks(512 * 8)
+        per = peek.periods(t2)
+        data = [p for p in per if not p[3]]
+        halves = [(sum(x[1] for x in peek.samples[p[0] + 1:p[0] + 257]),
+                   sum(x[1] for x in peek.samples[p[0] + 257:p[0] + 513])) for p in data]
+        self.log(f"  periods {sorted(set(p[1] for p in per[2:]))}, high times {[p[2] for p in data]}, per carrier cycle {halves}")
+        assert [p[2] for p in data] == [20, 400, 510, 0], [p[2] for p in data]
+        assert halves == [(10, 10), (200, 200), (255, 255), (0, 0)], halves   # count3 wraps: the carrier stays 256 clocks
+        assert all(p[1] == 512 for p in per[2:]), [p[1] for p in per]
+        assert all(p[2] == 2 * self.K0 for p in per if p[3] and p[1] == 512), "idle level at the new period"
+        peek.stop()
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        await tqv.write_word_reg(REG_CFG1, 0)
+        await tqv.write_word_reg(REG_CONST, 0)
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await bench.disable()
+
+
+class PrbsTest(PrismTest):
+    ''' chroma_prbs_gen (PRBS-7 on uo_out[1], one error per host_in[1]
+        toggle) and chroma_prbs_chk (RX on ui_in[2], SYNC on uo_out[2], ERR
+        on uo_out[3], errors in the 32-bit counter, loss of sync = the
+        interrupt).  Three parts: the generator alone against the PRBS-7
+        reference (a full period, the period itself, the bit timing, three
+        injected errors); the checker alone against a Python source (lock,
+        zero errors over 1000 bits, the exact count of five sparse errors,
+        an inserted and a dropped bit each re-synchronising, a burst, the
+        shortest bit period, a dead line); then both fractured through a
+        loopback wire with error and slip injection. '''
+    name = "PRBS bit-error-rate tester (chroma_prbs_gen / chroma_prbs_chk)"
+    P = 8                                    # clocks per bit for the main run
+    WINDOW = 32                              # bits per sync window (LIMIT3 + 1)
+    LOSS = 8                                 # errors in a window = loss of sync (COMPARE)
+    FAST = (6, 5, 4, 3, 2)                   # bit periods tried for the speed limit
+
+    # the checker's states (chroma_prbs_chk.v)
+    SYNC_STATES = (0, 1, 2)
+
+    async def gen_setup(self, base, period, seed=0x7F):
+        ''' The generator's host-side registers (chroma_prbs_gen.v header) '''
+        tqv = self.tqv
+        await tqv.write_word_reg(REG_PRELOAD + base, period - 1)
+        await tqv.write_byte_reg(REG_COMM + base, seed)
+        await tqv.write_byte_reg(REG_COMPARE + base, 1)
+        await tqv.write_word_reg(REG_CFG2 + base, 6 | (7 << 4))
+        await tqv.write_word_reg(REG_CFG3 + base, CFG3_SMP_EN | CFG3_SMP_SRC(9) | CFG3_SMP_ANY | CFG3_SMP_CNT2)
+        await tqv.write_word_reg(REG_HOST + base, 0)
+
+    async def chk_setup(self, base, period, window=None, loss=None):
+        ''' The checker's host-side registers (chroma_prbs_chk.v header) '''
+        tqv = self.tqv
+        await tqv.write_word_reg(REG_PRELOAD + base, period - 1)
+        await tqv.write_word_reg(REG_CFG2 + base, 6 | (7 << 4) | (15 << 8))
+        await tqv.write_word_reg(REG_CFG3 + base, CFG3_SMP_EN | CFG3_SMP_SRC(2) | CFG3_SMP_ANY | CFG3_SMP_TIMER |
+                                                  CFG3_SMP_PRESET(1) | CFG3_CNT_EN)
+        await tqv.write_byte_reg(REG_LIMIT3 + base, (window or self.WINDOW) - 1)
+        await tqv.write_byte_reg(REG_COMPARE + base, loss or self.LOSS)
+        await tqv.write_word_reg(REG_CRC + base, 0)
+
+    async def bits(self, n, period=None):
+        await self.clocks(n * (period or self.P))
+
+    async def errors(self, base=0):
+        return await self.tqv.read_word_reg(REG_CRC + base)
+
+    async def run(self):
+        parts = os.environ.get("PRBS_PART", "gen,chk,loop").split(",")     # a subset while debugging
+        if "gen" in parts:
+            await self.generator()
+        if "chk" in parts:
+            await self.checker()
+        if "loop" in parts:
+            await self.loopback()
+
+    # ---- the generator against the reference -------------------------------------
+    async def generator(self):
+        tqv, bench, dut, P = self.tqv, self.bench, self.dut, self.P
+        self.log("generator: PRBS-7 on uo_out[1] against the reference sequence")
+        await self.gen_setup(0, P)
+        await bench.load_chroma(chroma_prbs_gen, chroma_prbs_gen_ctrlReg, chroma_prbs_gen_pinmuxReg)
+        bench.chroma = 'prbs_gen'
+        mon = self.start(prbs.PrbsMonitor(dut, pin=1, period=P))
+        await self.bits(20)
+        assert mon.edges == [] and (int(dut.uo_out.value) >> 1) & 1 == 1, "TX idles high before the start"
+        await tqv.write_word_reg(REG_HOST, 1)                           # run
+        await self.bits(300)
+        got = mon.bits
+        assert len(got) >= 290, f"{len(got)} bits recovered"
+        assert prbs.is_prbs7(got), f"not a PRBS-7 window: {''.join(map(str, got[:64]))}"
+        assert prbs.period(got[:254]) == 127, f"period {prbs.period(got[:254])}"
+        gaps = [(b - a) for a, b in zip(mon.edges, mon.edges[1:])]
+        assert all(g % P == 0 for g in gaps), f"edge spacings not multiples of {P}: {sorted(set(gaps))[:8]}"
+        self.log(f"    {len(got)} bits, period 127, edge spacings all multiples of {P} clocks")
+
+        self.log("generator: three injected errors, one per host_in[1] toggle")
+        n0 = len(got)
+        for k in range(3):
+            await tqv.write_word_reg(REG_HOST, 1 | (((k + 1) & 1) << 1))  # toggle host_in[1], keep running
+            await self.bits(12)
+        await self.bits(20)
+        got = mon.bits
+        want = prbs.continuation(got[:n0], len(got) - n0)
+        wrong = [i for i, (a, b) in enumerate(zip(got[n0:], want)) if a != b]
+        assert len(wrong) == 3, f"{len(wrong)} wrong bits at {wrong[:8]}, expected 3"
+        assert all(wrong[i + 1] - wrong[i] >= 8 for i in range(2)), f"errors at {wrong}"
+        assert await tqv.read_byte_reg(REG_COUNT2) == 0, "count2 not cleared after the injection"
+        self.log(f"    wrong bits at {wrong} of {len(got) - n0}, the stream in phase after each")
+        await tqv.write_word_reg(REG_HOST, 0)
+        await bench.disable()
+        await tqv.write_word_reg(REG_CFG3, 0)
+        mon.stop()
+
+    # ---- the checker against a Python source --------------------------------------
+    async def checker(self):
+        tqv, bench, dut, P = self.tqv, self.bench, self.dut, self.P
+        self.log("checker: lock onto a PRBS-7 source on ui_in[2]")
+        src = self.start(prbs.PrbsSource(dut, pin=2, period=P))
+        sync = self.start(prbs.EdgeCounter(dut, 2))
+        err = self.start(prbs.EdgeCounter(dut, 3))
+        await self.chk_setup(0, P)
+        await self.bits(10)
+        await bench.load_chroma(chroma_prbs_chk, chroma_prbs_chk_ctrlReg, chroma_prbs_chk_pinmuxReg)
+        bench.chroma = 'prbs_chk'
+        await self.bits(40)
+        assert sync.level() == 1, "SYNC low 40 bits after the start"
+        assert len(sync.rises) == 1 and sync.falls == [], f"SYNC rises {sync.rises} falls {sync.falls}"
+        assert await bench.curr_state() not in self.SYNC_STATES
+        self.log(f"    locked (SYNC up at clock {sync.rises[0]} of this part)")
+
+        self.log("checker: 1000 clean bits")
+        e0 = await self.errors()
+        await self.bits(1000)
+        assert await self.errors() == e0 == 0, f"{await self.errors()} errors on a clean line"
+        assert not await bench.irq() and sync.falls == [] and err.rises == []
+
+        self.log("checker: five single errors, 50 bits apart, counted exactly")
+        src.inject(5, gap=50)
+        await self.bits(5 * 50 + 60)
+        assert src.flips == 5
+        assert await self.errors() == 5, f"counter {await self.errors()}, 5 injected"
+        assert len(err.rises) == 5, f"{len(err.rises)} ERR pulses"
+        assert all((b - a) % P == 0 or (b - a) % P == P - 1 or (b - a) % P == 1 for a, b in zip(err.rises, err.rises[1:]))
+        assert sync.falls == [] and not await bench.irq(), "a sync loss on sparse errors"
+        self.log(f"    ERR pulses {[b - a for a, b in zip(err.rises, err.rises[1:])]} clocks apart")
+
+        async def disturb(what, action, losses=1):
+            ''' A slip or a burst: the interrupt, SYNC down and up again (a
+                burst longer than the re-seed may cost a second loss), and
+                no more errors once re-locked '''
+            self.log(f"checker: {what}")
+            falls0, rises0 = len(sync.falls), len(sync.rises)
+            action()
+            await self.bits(3 * self.WINDOW + 40)
+            assert await bench.irq(), "no loss-of-sync interrupt"
+            n = len(sync.falls) - falls0
+            assert n == len(sync.rises) - rises0 and (n == losses if losses == 1 else n >= 1), \
+                f"SYNC falls {sync.falls[falls0:]} rises {sync.rises[rises0:]}"
+            assert sync.level() == 1 and await bench.curr_state() not in self.SYNC_STATES, "not locked again"
+            down = sync.rises[-1] - sync.falls[-1]
+            e1 = await self.errors()
+            await self.bits(500)
+            assert await self.errors() == e1, f"errors after re-lock: {await self.errors() - e1}"
+            await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+            assert not await bench.irq()
+            self.log(f"    re-locked, SYNC low for {down} clocks ({down / P:.1f} bits), counter at {e1}")
+            return e1
+
+        e = await disturb("an inserted bit (slip +1)", lambda: src.slip(+1))
+        assert 5 < e <= 5 + 3 * self.WINDOW, f"transient errors {e - 5}"
+        e = await disturb("a dropped bit (slip -1)", lambda: src.slip(-1))
+        e = await disturb("a burst of 20 errors", lambda: src.inject(20, gap=1), losses=2)
+
+        self.log("checker: the shortest bit period")
+        best = None
+        for p in self.FAST:
+            await bench.disable()
+            src.period = p
+            await tqv.write_word_reg(REG_PRELOAD, p - 1)
+            await tqv.write_word_reg(REG_CRC, 0)
+            await self.bits(10, p)
+            falls0 = len(sync.falls)
+            await bench.enable()
+            await self.bits(60, p)
+            await self.bits(1000, p)
+            ok = sync.level() == 1 and len(sync.falls) == falls0 and await self.errors() == 0
+            self.log(f"    {p} clocks per bit: {'clean' if ok else 'FAILS'} ({await self.errors()} errors, "
+                     f"{len(sync.falls) - falls0} sync losses)")
+            if ok:
+                best = p
+            else:
+                break
+        assert best is not None and best <= 4, f"shortest clean bit period {best}"
+        self.min_period = best
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+
+        self.log("checker: a line that dies while locked: one loss, then no lock until it lives again")
+        await bench.disable()
+        await tqv.write_word_reg(REG_PRELOAD, P - 1)
+        await tqv.write_word_reg(REG_CRC, 0)
+        src.period = P
+        await bench.enable()
+        await self.bits(60)
+        assert sync.level() == 1
+        src.stop()
+        self.tasks.remove(src)
+        falls0, rises0 = len(sync.falls), len(sync.rises)
+        dut.ui_in[2].value = 1                                           # all ones: no edges
+        await self.bits(6 * self.WINDOW)
+        assert len(sync.falls) == falls0 + 1 and len(sync.rises) == rises0 and sync.level() == 0, \
+            f"SYNC falls {sync.falls[falls0:]} rises {sync.rises[rises0:]} on all ones"
+        assert await bench.irq() and await bench.curr_state() == 0, "one loss of sync, then START"
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        e1 = await self.errors()
+        dut.ui_in[2].value = 0                                           # one edge, then all zeros
+        await self.bits(6 * self.WINDOW)
+        assert len(sync.rises) == rises0 + 1 and sync.level() == 1 and await self.errors() == e1, \
+            f"SYNC rises {sync.rises[rises0:]}, {await self.errors() - e1} errors on all zeros"
+        self.log("    (the 1 -> 0 edge let START seed: an all-zero line after one edge is a false lock, as in "
+                 "every PRBS checker without a zeros detector)")
+        await bench.disable()
+        await tqv.write_word_reg(REG_CFG3, 0)
+        for m in (sync, err):
+            m.stop()
+            self.tasks.remove(m)
+
+    # ---- both chromas, fractured, through a loopback wire --------------------------
+    async def loopback(self):
+        tqv, bench, dut, P = self.tqv, self.bench, self.dut, self.P
+        self.log("loopback: generator in shard 0 (uo_out[1]) to checker in shard 1 (ui_in[2]), fractured")
+        G, C = 0, SHARD1                                                # the generator's and the checker's windows
+        IRQ, CLR = IRQ1_MASK, REG_INT_CLR1
+        await self.gen_setup(G, P)
+        await self.chk_setup(C, P)
+        wire = self.start(prbs.PrbsWire(dut, src=1, dst=2, period=P, delay=3))
+        sync = self.start(prbs.EdgeCounter(dut, 2))
+        await bench.load_fractured(chroma_prbs_gen, chroma_prbs_gen_ctrlReg, chroma_prbs_gen_pinmuxReg,
+                                   chroma_prbs_chk, chroma_prbs_chk_ctrlReg, chroma_prbs_chk_pinmuxReg)
+        bench.chroma = 'prbs_gen+chk'
+        # Both shards start together: the checker sees the generator's idle
+        # line (high) first, the wire's start-up edge lets it seed all ones,
+        # and it counts errors until the pattern arrives and the window
+        # declares the loss.  A BERT operator zeroes the counters once SYNC
+        # is up; so does the host here.
+        await tqv.write_word_reg(REG_HOST + G, 1)                       # the pattern starts
+        await self.bits(2 * self.WINDOW + 60)
+        assert sync.level() == 1, "the checker did not lock on the generator"
+        idle_errors = await self.errors(C)
+        await tqv.write_word_reg(REG_CRC + C, 0)
+        await tqv.write_byte_reg(CLR, 0x80)
+        falls0 = len(sync.falls)
+        await self.bits(1000)
+        assert await self.errors(C) == 0, f"{await self.errors(C)} errors over the loopback"
+        assert len(sync.falls) == falls0 and not await bench.irq(IRQ)
+        self.log(f"    locked ({idle_errors} errors counted on the idle line before the pattern started, "
+                 f"{len(sync.falls)} false lock), counters zeroed, 1000 bits, 0 errors")
+
+        self.log("loopback: seven errors on the wire and one from the generator's button")
+        wire.inject(7, gap=40)
+        await self.bits(7 * 40 + 60)
+        assert wire.flips == 7
+        assert await self.errors(C) == 7, f"counter {await self.errors(C)}"
+        await tqv.write_word_reg(REG_HOST + G, 3)                           # host_in[1] toggles: one error
+        await self.bits(40)
+        assert await self.errors(C) == 8, f"counter {await self.errors(C)}"
+        assert len(sync.falls) == falls0 and not await bench.irq(IRQ)
+
+        self.log("loopback: a slip on the wire, re-lock, then a clean stretch")
+        wire.slip(+1)
+        await self.bits(3 * self.WINDOW + 40)
+        assert await bench.irq(IRQ), "no loss-of-sync interrupt from shard 1"
+        assert len(sync.falls) == falls0 + 1 and len(sync.rises) == falls0 + 2 and sync.level() == 1, \
+            f"SYNC {sync.falls} {sync.rises}"
+        e1 = await self.errors(C)
+        await self.bits(500)
+        assert await self.errors(C) == e1, "errors after the re-lock"
+        await tqv.write_byte_reg(CLR, 0x80)
+        assert not await bench.irq(IRQ)
+        self.log(f"    re-locked after {sync.rises[-1] - sync.falls[-1]} clocks, counter {e1}")
+        await tqv.write_word_reg(REG_HOST + G, 0)
+        await bench.disable()
+        for b in (0, SHARD1):
+            await tqv.write_word_reg(REG_CFG3 + b, 0)
+        dut.ui_in[2].value = 0

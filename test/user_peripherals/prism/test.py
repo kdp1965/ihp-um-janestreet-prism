@@ -21,7 +21,7 @@ from user_peripherals.prism.prism_tests import (
     SpiSlaveTest, UartTxTest, FifoLoopTest, SramFifoTest, EdgeTest, UsbDeviceTest, EthernetTxTest, EthernetRxTest, EthernetLoopTest, FracturedTest,
     TraceTest, Timer2Test, ConstTableTest, I2cMasterTest, SamplerTest, I2cSlaveTest, PioTest, SpiMasterTest,
     OneWireTest, Fifo32Test, CounterTest, Count3Test, CanRxTest, CanTxTest, CanLoopTest, UartRxTest, UartLoopTest, JtagMasterTest, SpwTxTest, SpwTxFracturedTest, SpwRxTest, SpwLinkTest, SwdHostTest, Ps2HostTest, VgaPinsTest, VgaTest,
-    HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, UsbLsHostTest, CntPathsTest, usb_fs_phase_class)
+    HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, UsbLsHostTest, CntPathsTest, Ps2HostDebTest, PrbsTest, SdAdcTest, SdDacTest, usb_fs_phase_class)
 
 
 async def run(dut, test_class):
@@ -191,6 +191,10 @@ async def test_ps2_host(dut):
     await run(dut, Ps2HostTest)
 
 @cocotb.test()
+async def test_ps2_host_deb(dut):
+    await run(dut, Ps2HostDebTest)
+
+@cocotb.test()
 async def test_vga_pins(dut):
     await run(dut, VgaPinsTest)
 
@@ -330,3 +334,15 @@ async def test_m1553(dut):
 @cocotb.test()
 async def test_m1553_rate(dut):
     await run(dut, M1553RateTest)
+
+@cocotb.test()
+async def test_prbs(dut):
+    await run(dut, PrbsTest)
+
+@cocotb.test()
+async def test_sdadc(dut):
+    await run(dut, SdAdcTest)
+
+@cocotb.test()
+async def test_sddac(dut):
+    await run(dut, SdDacTest)

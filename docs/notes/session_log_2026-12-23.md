@@ -313,3 +313,8 @@ Compare latch4_usb (3.1.0rc1 era, left-edge stack): typ +0.601, hold +0.023, GRT
 cnt2: typ -0.077, hold +0.074 (the old RTL spot), cnt4 never closed.  Gate level: runs/rs2_gl.sh (basic then the
 PRISM suite, logs runs/rs2_gl_basic.log / rs2_gl_prism.log, results xml) on test/gate_level_netlist.v =
 rs2 final/nl.  Trail: 31456 16117 14436 2556 871 295 135 91 59 59 42 42 5 5 4 4 ... 4 (15-44) 2 2 2 1 1 1 0.
+
+COMMITTED (user: "Commit everything"): cnt-paths 7dc29fe (132 files; the music files, the derived clips /
+captures, test/mfm_flux and the tt symlink left out), blog 36ceb34 (diagrams + plots).  Nothing pushed.
+Plan (user): if the gate-level suites pass, merge cnt-paths into main as the SUBMISSION CANDIDATE and abandon
+the CFGMEM macro approach for good (the tree is latch-based since latch4; rs2 is the right-edge stack).

@@ -792,7 +792,11 @@ class Ps2Device(Model):
         data, parity, stop), then pulls DATA low for one more clock, the
         acknowledge (`ack` False leaves that out).  `received` lists (byte,
         parity and stop ok), `holds` the lengths of the host's holds, and
-        `reply` is sent back after every byte taken (0xFA from a keyboard). '''
+        `reply` is sent back after every byte taken (0xFA from a keyboard).
+        `glitch` (clocks, 0 = none) is the test board's crosstalk: every
+        DATA fall the device makes, in a frame and at the acknowledge,
+        couples a dip that long onto CLK, starting one clock before DATA
+        falls at the chip (its read-back RC lags). '''
 
     def __init__(self, dut, half=32, hold=100, first=300, clk=2, data=3, reply=None):
         super().__init__(dut)
@@ -804,6 +808,7 @@ class Ps2Device(Model):
         self.cut = None
         self.ack = True
         self.present = True
+        self.glitch = 0                             # clocks: CLK dips this long at every DATA fall (crosstalk)
         self.sent = 0
         self.clk_low = self.data_low = 0
         dut.ui_in[clk].value = 1
@@ -825,6 +830,20 @@ class Ps2Device(Model):
             await RisingEdge(self.dut.clk)
         return self._host()
 
+    async def _data(self, low, n):
+        ''' DATA to `low` (1 = pulled), then n clocks; a fall drags CLK with it for `glitch` clocks '''
+        dip = self.glitch if (low and not self.data_low) else 0
+        if dip:
+            self.clk_low = 1
+            await self._tick(1)
+            n -= 1
+        self.data_low = low
+        if dip:
+            await self._tick(dip - 1)
+            self.clk_low = 0
+            n -= dip - 1
+        await self._tick(max(n, 0))
+
     async def _pulse(self):
         ''' One clock: low for half a period, then high; DATA as it was when CLK rose '''
         self.clk_low = 1
@@ -843,8 +862,7 @@ class Ps2Device(Model):
         self.bad_parity = self.bad_stop = False
         self.cut = None
         for b in frame[:n]:
-            self.data_low = 0 if b else 1
-            await self._tick(self.half // 2)       # DATA changes while CLK is high
+            await self._data(0 if b else 1, self.half // 2)   # DATA changes while CLK is high
             self.clk_low = 1
             await self._tick(self.half)
             self.clk_low = 0
@@ -858,7 +876,7 @@ class Ps2Device(Model):
         value = sum(b << k for k, b in enumerate(bits[:8]))
         ok = bits[8] == ((sum(bits[:8]) + 1) & 1) and bits[9] == 1
         if self.ack:
-            self.data_low = 1
+            await self._data(1, self.half // 2)
         await self._pulse()
         self.data_low = 0
         self.received.append((value, ok))

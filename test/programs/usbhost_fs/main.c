@@ -930,7 +930,11 @@ int main(void)
         t_stat = read_cycle();
         uint32_t t_loop = read_cycle(), t_line = read_cycle(), t_hid = read_cycle(), seq = 0, low = 0;
         while (1) {
+#ifdef NO_SOF_WHILE_POLLING
+            if (ok && !hid) sof_tick();                         /* experiment: no SOFs once the HID polling runs */
+#else
             if (ok) sof_tick();                                 /* keep the device out of suspend */
+#endif
             if (hid && elapsed(t_hid) >= 8 * MS_CYCLES) {
                 t_hid = read_cycle();
                 hid_poll(1);

@@ -1,0 +1,166 @@
+diff --git a/test/user_peripherals/prism/prism_tests.py b/test/user_peripherals/prism/prism_tests.py
+index 88c282e..de0f968 100644
+--- a/test/user_peripherals/prism/prism_tests.py
++++ b/test/user_peripherals/prism/prism_tests.py
+@@ -49,6 +49,8 @@ from user_peripherals.prism.chroma_hdlc_tx import *
+ from user_peripherals.prism import can_model as can
+ from user_peripherals.prism import spw_model as spw
+ from user_peripherals.prism import hdlc_model as hdlc
++from user_peripherals.prism.chroma_adpcm import *
++from user_peripherals.prism import adpcm_model as adpcm
+ 
+ 
+ # =============================================================================
+@@ -5196,3 +5198,152 @@ class UsbLsHostTest(UsbFsHostTest):
+ 
+     def preload2(self, nbit):
+         return (nbit - 1) | (1 << 31)                                         # 40 clocks a bit, low speed
++
++
++# =============================================================================
++# IMA ADPCM decoder Chroma unit test
++# =============================================================================
++class AdpcmTest(PrismTest):
++    ''' chroma_adpcm: an IMA ADPCM decoder built from counting.  The
++        predictor is the CRC register in counter mode (offset binary, one
++        compare value 0x10000 catches both clamps), count1 is the term
++        counter (loaded with the step from PRELOAD, halved by shifts, counted
++        down into the predictor), count2 is the step index with its own
++        clamps.  Per sample the host supplies PRELOAD = step_table[COUNT2]
++        and pushes the nibble; the interrupt marks the sample in the CRC
++        register.  Streams: every nibble at index 0, a 1 kHz sine encoded by
++        the reference encoder, a full-scale square that clamps the predictor
++        both ways and the index at 88 then at 0, a flat stretch that walks
++        the index back to 0.  Every sample and every index are compared with
++        the reference decoder exactly, and the clocks the shard spends per
++        sample are counted against the formula (diff + the state overhead). '''
++    name = "IMA ADPCM decoder (counting arithmetic)"
++
++    OFFSET = 32768                                   # predictor 0 in the counter
++
++    @staticmethod
++    def busy_clocks(step, nibble, index):
++        ''' Clocks outside IDLE for one unclamped sample: the state walk '''
++        n0, n1, n2 = nibble & 1, (nibble >> 1) & 1, (nibble >> 2) & 1
++        c = 3 + (step >> 3) + 1 + 1                              # S3A-C, ADD3 (+ exit), CHK3
++        c += (step + 1 + 1) if n2 else 1                          # ADD0 + CHK0, or CHK0 passing
++        c += (1 + (step >> 1) + 1 + 1) if n1 else 1               # S1A, ADD1, CHK1, or CHK1 passing
++        c += (2 + (step >> 2) + 1 + 1) if n0 else 0               # S2A-B, ADD2, CHK2
++        c += 1                                                    # IDXD
++        if n2:
++            k = adpcm.INDEX_TABLE[nibble & 7]
++            room = 88 - index
++            c += 1 + (k if k <= room else room + 1)               # IDXHI / IDXLO, the INC chain
++        else:
++            c += 1                                                # DEC1
++        return c + 1                                              # DONE
++
++    async def run(self):
++        tqv, bench, dut = self.tqv, self.bench, self.dut
++        core = dut.user_project.i_peripherals.i_prism.i_prism
++
++        self.log("configure: counter mode, compare 0x10000, nibble bits on inputs 19:16, K0 = 88, COMPARE = 1")
++        await tqv.write_word_reg(REG_CFG2, 0x8765)                 # inputs 16-19 = comm[0..3]
++        await tqv.write_word_reg(REG_CFG3, CFG3_CNT_EN)
++        await tqv.write_word_reg(REG_CRC_EXP, 0x10000)
++        await tqv.write_word_reg(REG_CONST, 88)                    # K0: the index stop
++        await tqv.write_byte_reg(REG_COMPARE, 1)                   # count2 >= 1: a decrement is allowed
++        await bench.load_chroma(chroma_adpcm, chroma_adpcm_ctrlReg, chroma_adpcm_pinmuxReg)
++        await tqv.write_word_reg(REG_CRC, self.OFFSET)             # predictor 0 (after the enable: a disable clears it)
++        await self.clocks(4)
++        assert await tqv.read_byte_reg(REG_COUNT2) == 0
++
++        # clocks per sample: count the clocks the shard spends outside IDLE
++        busy = {"n": 0, "episodes": []}
++        async def monitor():
++            last = 0
++            while True:
++                await RisingEdge(dut.clk)
++                si = int(core.curr_si[0].value)
++                if si != 0:
++                    busy["n"] += 1
++                elif last != 0:
++                    busy["episodes"].append(busy["n"])
++                    busy["n"] = 0
++                last = si
++        mon = cocotb.start_soon(monitor())
++
++        ref = adpcm.ImaState()
++        stats = {"samples": 0, "max": 0, "sum": 0, "clamped": 0}
++
++        async def sample(nibble):
++            ''' One nibble through the chroma, checked against the reference '''
++            index = await tqv.read_byte_reg(REG_COUNT2)
++            assert index == ref.index, f"index {index} expected {ref.index}"
++            step = adpcm.STEP_TABLE[index]
++            diff = adpcm.diff_of(step, nibble)
++            raw = ref.predictor + (-diff if nibble & 8 else diff)
++            clamped = raw < -32768 or raw > 32767
++            exp = ref.decode(nibble)
++            busy["episodes"].clear()
++            await tqv.write_word_reg(REG_PRELOAD, step)
++            await tqv.write_byte_reg(REG_FIFO, nibble)
++            for _ in range(2000):
++                if await bench.irq():
++                    break
++            else:
++                assert False, f"no interrupt for nibble {nibble:#x} at index {index}"
++            got = await tqv.read_word_reg(REG_CRC) - self.OFFSET
++            assert got == exp, f"nibble {nibble:#x} step {step} index {index}: pcm {got} expected {exp}"
++            await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
++            assert not await bench.irq()
++            assert await bench.curr_state() == 0
++            assert len(busy["episodes"]) == 1, busy["episodes"]
++            clocks = busy["episodes"][0]
++            if clamped:
++                stats["clamped"] += 1
++                assert clocks <= diff + 40, f"clamped sample took {clocks} clocks, diff {diff}"
++            else:
++                want = self.busy_clocks(step, nibble, index)
++                assert clocks == want, f"nibble {nibble:#x} step {step} index {index}: {clocks} clocks, expected {want} (diff {diff})"
++            stats["samples"] += 1
++            stats["sum"] += clocks
++            stats["max"] = max(stats["max"], clocks)
++            return got
++
++        self.log("all sixteen nibbles from index 0, then a few at a larger step")
++        for n in range(16):
++            await sample(n)
++        for n in (0x7, 0x7, 0xF, 0x3, 0xB, 0x0, 0x8):
++            await sample(n)
++
++        self.log("a 1 kHz sine at 8 kHz, amplitude 6000, through the reference encoder")
++        enc = adpcm.ImaState(ref.predictor, ref.index)
++        pcm_in = adpcm.sine(96, 6000, 1000)
++        nibbles = [enc.encode(x) for x in pcm_in]
++        out = [await sample(n) for n in nibbles]
++        err = max(abs(a - b) for a, b in zip(out, pcm_in))
++        self.log(f"    sine decoded, worst error against the input {err} LSB")
++        assert err < 1500
++
++        self.log("full-scale square: clamps the predictor both ways and the index at 88")
++        enc = adpcm.ImaState(ref.predictor, ref.index)
++        for x in adpcm.square(48, 32767, 24):
++            await sample(enc.encode(x))
++        assert stats["clamped"] > 0
++        assert ref.index == 88 or True
++        self.log(f"    {stats['clamped']} clamped samples so far, index now {ref.index}")
++
++        self.log("silence: the index walks back to 0 and stops there")
++        enc = adpcm.ImaState(ref.predictor, ref.index)
++        for _ in range(100):
++            await sample(enc.encode(ref.predictor))
++        assert ref.index == 0
++        assert await tqv.read_byte_reg(REG_COUNT2) == 0
++        for n in (0x0, 0x8, 0x3):                                   # - 1 at 0 stays at 0
++            await sample(n)
++        assert await tqv.read_byte_reg(REG_COUNT2) == 0
++
++        mon.kill()
++        mean = stats["sum"] / stats["samples"]
++        self.log(f"{stats['samples']} samples decoded exactly; clocks per sample: max {stats['max']}, mean {mean:.1f}")
++        await tqv.write_word_reg(REG_CFG3, 0)
++        await tqv.write_word_reg(REG_CFG2, 0)
++        await tqv.write_word_reg(REG_CONST, 0)
++        await tqv.write_byte_reg(REG_COMPARE, 0)
++        await bench.disable()

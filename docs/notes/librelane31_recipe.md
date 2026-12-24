@@ -89,6 +89,14 @@ saved state at any time.
   draw screen is the same: nets with guides crossing an SRAM wall after guide
   repair (latch4 0, latch4_usb 1, both closed).  Promoted 2026-12-23 as
   latch4_usb (the tracer's second trigger and the USB low-speed RTL on it).
+  Not adopted: Calvin moved from the upper-right corner into the channel
+  right of the SRAMs, top aligned with SRAM[1] (runs/latch4_art, box
+  420.98-456.98 x 635.34-682.74, 41.8 um of clear Metal4 between the SRAM
+  supply stripe and the grid against 37.2 at the corner): GRT 297 against
+  142, the router at 1 by pass 10, but two Metal4 shorts of `clk` at the
+  box's lower-left corner (the SRAM's top-right corner, latch2's hotspot)
+  survived both routing runs.  The clock tree wants that Metal4; the art
+  stays in the corner.
 
 ## Numbers
 

@@ -711,8 +711,15 @@ Open:
     IN endpoints).  `usbhost_fs` now records the HID interrupt endpoints,
     sends SET_IDLE and SET_PROTOCOL boot and polls them every 8 ms, printing
     each report decoded (modifiers and key names, mouse buttons and
-    movement); with nobody at the keyboard the poll is three NAKs a period,
-    `hid=0` in the statistics, waiting for the morning.
+    movement).  In the morning the user typed and moved the mouse: 36
+    keyboard reports (Enter, Right Shift, cursor keys, then "hello" as
+    'h' 'e' 'l' 'l' 'o' with a release report after each) and 166 mouse
+    reports (dx / dy up to ±69 a report) decoded on the debug UART; the
+    statistics after 524 000 transactions: 222 timeouts, all recovered by
+    retry, 8 CRC errors in received DATA, 0 unrecovered.  The debug UART
+    bench trap again: opening the FTDI port resets the board and the chip
+    stays unbooted until the bridge restarts it (board_test.py does; a bare
+    serial logger does not), so the user's first attempt logged nothing.
 47. **The low-speed host in simulation (2026-12-23).**  `chroma_usb_ls_host`
     (the full-speed host with the J after an EOP read on D−) on the new
     PRELOAD2[31] mode of the line-code units (the transmitter's J on D−,
