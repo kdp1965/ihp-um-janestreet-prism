@@ -23,7 +23,8 @@ loaded protocol is called a **chroma**, and each of PRISM's two halves is a
 
 ## Chromas at a glance
 
-Every chroma in `chromas/`: its state count, how it occupies the machine
+Every chroma in `chromas/`: the protocol, the source file's name, its state
+count, how it occupies the machine
 ("one shard" fits beside another chroma with PRISM fractured; "unfractured"
 takes shard 0 with both FIFOs; a pair is two chromas that run together, one
 per shard) and how far it has been verified.  Every chroma passes its RTL
@@ -33,57 +34,57 @@ hardware.  49 chromas (7 of them unit tests of the datapath), 13 verified on
 the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 [docs/chroma_verification_log.md](docs/chroma_verification_log.md).
 
-| Chroma | States | Machine | Verified |
-| --- | ---: | --- | --- |
-| `uart_tx` | 10 | one shard | simulation |
-| `uart_rx` | 5 | one shard | simulation |
-| `spislave` | 7 | one shard | simulation |
-| `spi_master` | 16 | unfractured | simulation |
-| `i2c_master` | 25 | unfractured | simulation |
-| `i2c_slave` | 13 | unfractured | simulation |
-| `onewire` | 16 | unfractured | simulation |
-| `ws2812` | 8 | one shard | simulation |
-| `encoder` | 5 | one shard | FPGA: EC11 rotary encoder on the test board, count-exact over eight revolutions |
-| `gpio24` | 7 | one shard | simulation |
-| `pio` | 5 | unfractured | simulation |
-| `usb_ls` | 32 | unfractured | FPGA: enumerated by a Mac, nsh console over vendor requests |
-| `usb_fs` | 32 | unfractured | FPGA: enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM |
-| `usb_fs_host` | 24 | unfractured | FPGA: FTDI cable loopback, thumb drive boot sector, keyboard + mouse dongle under NuttX |
-| `usb_ls_host` | 24 | unfractured | FPGA: a low-speed keyboard enumerated and polled, key reports decoded |
-| `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet under NuttX |
-| `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
-| `can_tx` | 13 | one shard; pair with can_rx | simulation |
-| `can_rx` | 12 | one shard; pair with can_tx | simulation |
-| `hdlc_tx` | 11 | one shard | simulation |
-| `hdlc_rx` | 10 | one shard | simulation |
-| `lin_slave` | 31 | unfractured | simulation |
-| `m1553_rx` | 13 | fractured pair with m1553_tx | simulation |
-| `m1553_tx` | 13 | fractured pair with m1553_rx | simulation |
-| `jtag_master` | 14 | unfractured | simulation |
-| `swd_host` | 20 | unfractured | simulation |
-| `ps2_host` | 16 | one shard | FPGA: mouse on the test board; loses a frame in four to CLK crosstalk, see ps2_host_deb |
-| `ps2_host_deb` | 24 | unfractured | FPGA: mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 |
-| `spw_tx` | 15 | one shard; link with spw_rx | simulation |
-| `spw_rx` | 15 | one shard; link with spw_tx | simulation |
-| `vga_px` | 6 | one shard; always with vga_ln | FPGA: 160 x 120 on a monitor from the Tiny VGA Pmod, checked by a second board |
-| `vga_ln` | 5 | one shard; always with vga_px | FPGA: as vga_px |
-| `adpcm` | 30 | unfractured | FPGA: decodes clips from flash bit-exactly against the Python model |
-| `sddac` | 5 | one shard | simulation |
-| `sddac2` | 5 | one shard | FPGA: PDM at 60 Mb/s into the audio Pmod, spectra measured with a Saleae |
-| `sdadc` | 2 | one shard | simulation |
-| `sdadc2` | 6 | one shard | simulation |
-| `prbs_gen` | 6 | one shard; pair with prbs_chk | simulation |
-| `prbs_chk` | 7 | one shard; pair with prbs_gen | simulation |
-| `mfm_flux` | 5 | one shard | simulation, on real KryoFlux / SCP flux captures |
-| `mfm_play` | 10 | one shard | simulation, on real flux captures |
-| `mfm_dec` | 16 | one shard | simulation, on real flux captures |
-| `fifo_loop` | 3 | unit test | simulation |
-| `edge` | 3 | unit test | simulation |
-| `const_tab` | 14 | unit test | simulation |
-| `counter` | 7 | unit test | simulation |
-| `count3` | 9 | unit test | simulation |
-| `cnt_paths` | 24 | unit test | simulation |
-| `spw_fct_stub` | 3 | unit test | simulation |
+| Protocol | Chroma | States | Machine | Verified |
+| --- | --- | ---: | --- | --- |
+| UART transmitter, 8N1 with CRC-8 | `uart_tx` | 10 | one shard | simulation |
+| UART receiver, 8N1 with CRC-8 | `uart_rx` | 5 | one shard | simulation |
+| SPI slave with CRC-8 | `spislave` | 7 | one shard | simulation |
+| SPI / QSPI master, single or quad lane | `spi_master` | 16 | unfractured | simulation |
+| I2C master | `i2c_master` | 25 | unfractured | simulation |
+| I2C slave | `i2c_slave` | 13 | unfractured | simulation |
+| 1-Wire master | `onewire` | 16 | unfractured | simulation |
+| WS2812 LED driver | `ws2812` | 8 | one shard | simulation |
+| Quadrature encoder | `encoder` | 5 | one shard | FPGA: EC11 rotary encoder on the test board, count-exact over eight revolutions |
+| 24-bit GPIO expander (74165 / 74595) | `gpio24` | 7 | one shard | simulation |
+| Logic analyser / waveform generator | `pio` | 5 | unfractured | simulation |
+| USB low-speed device | `usb_ls` | 32 | unfractured | FPGA: enumerated by a Mac, nsh console over vendor requests |
+| USB full-speed device | `usb_fs` | 32 | unfractured | FPGA: enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM |
+| USB full-speed host | `usb_fs_host` | 24 | unfractured | FPGA: FTDI cable loopback, thumb drive boot sector, keyboard + mouse dongle under NuttX |
+| USB low-speed host | `usb_ls_host` | 24 | unfractured | FPGA: a low-speed keyboard enumerated and polled, key reports decoded |
+| 10BASE-T Ethernet transmitter | `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet under NuttX |
+| 10BASE-T Ethernet receiver | `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
+| CAN 2.0A transmitter | `can_tx` | 13 | one shard; pair with can_rx | simulation |
+| CAN 2.0A receiver | `can_rx` | 12 | one shard; pair with can_tx | simulation |
+| HDLC / SDLC transmitter | `hdlc_tx` | 11 | one shard | simulation |
+| HDLC / SDLC receiver | `hdlc_rx` | 10 | one shard | simulation |
+| LIN 2.x slave | `lin_slave` | 31 | unfractured | simulation |
+| MIL-STD-1553B remote terminal, receiver | `m1553_rx` | 13 | fractured pair with m1553_tx | simulation |
+| MIL-STD-1553B remote terminal, transmitter | `m1553_tx` | 13 | fractured pair with m1553_rx | simulation |
+| JTAG master | `jtag_master` | 14 | unfractured | simulation |
+| ARM SWD host | `swd_host` | 20 | unfractured | simulation |
+| PS/2 host | `ps2_host` | 16 | one shard | FPGA: mouse on the test board; loses a frame in four to CLK crosstalk, see ps2_host_deb |
+| PS/2 host, debounced CLK | `ps2_host_deb` | 24 | unfractured | FPGA: mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 |
+| SpaceWire transmitter | `spw_tx` | 15 | one shard; link with spw_rx | simulation |
+| SpaceWire receiver | `spw_rx` | 15 | one shard; link with spw_tx | simulation |
+| VGA frame buffer, pixels | `vga_px` | 6 | one shard; always with vga_ln | FPGA: 160 x 120 on a monitor from the Tiny VGA Pmod, checked by a second board |
+| VGA frame buffer, lines | `vga_ln` | 5 | one shard; always with vga_px | FPGA: as vga_px |
+| IMA ADPCM decoder | `adpcm` | 30 | unfractured | FPGA: decodes clips from flash bit-exactly against the Python model |
+| Sigma-delta DAC (PWM output) | `sddac` | 5 | one shard | simulation |
+| Sigma-delta DAC, PDM at 60 Mb/s | `sddac2` | 5 | one shard | FPGA: PDM at 60 Mb/s into the audio Pmod, spectra measured with a Saleae |
+| Sigma-delta ADC, RC integrator | `sdadc` | 2 | one shard | simulation |
+| Sigma-delta ADC, RC integrator, counted window | `sdadc2` | 6 | one shard | simulation |
+| PRBS-7 generator (BERT) | `prbs_gen` | 6 | one shard; pair with prbs_chk | simulation |
+| PRBS-7 error detector (BERT) | `prbs_chk` | 7 | one shard; pair with prbs_gen | simulation |
+| Floppy MFM flux capture | `mfm_flux` | 5 | one shard | simulation, on real KryoFlux / SCP flux captures |
+| Floppy MFM flux playback | `mfm_play` | 10 | one shard | simulation, on real flux captures |
+| Floppy MFM decoder, HD | `mfm_dec` | 16 | one shard | simulation, on real flux captures |
+| Unit test: FIFO loop | `fifo_loop` | 3 | unit test | simulation |
+| Unit test: edge sampler | `edge` | 3 | unit test | simulation |
+| Unit test: constant table | `const_tab` | 14 | unit test | simulation |
+| Unit test: counter mode | `counter` | 7 | unit test | simulation |
+| Unit test: count3 | `count3` | 9 | unit test | simulation |
+| Unit test: counter paths | `cnt_paths` | 24 | unit test | simulation |
+| Unit test: SpaceWire FCT stub | `spw_fct_stub` | 3 | unit test | simulation |
 
 ## Contents
 
