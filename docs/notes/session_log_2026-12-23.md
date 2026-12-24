@@ -318,3 +318,16 @@ COMMITTED (user: "Commit everything"): cnt-paths 7dc29fe (132 files; the music f
 captures, test/mfm_flux and the tt symlink left out), blog 36ceb34 (diagrams + plots).  Nothing pushed.
 Plan (user): if the gate-level suites pass, merge cnt-paths into main as the SUBMISSION CANDIDATE and abandon
 the CFGMEM macro approach for good (the tree is latch-based since latch4; rs2 is the right-edge stack).
+
+## Sibling worktrees folded into cnt-paths (2026-12-24, user: "bring them in now")
+
+Survey: every usb-fs commit was already in cnt-paths (cut from 0189793); NOT in it were the uncommitted
+ps2_host_deb (main worktree), PRBS tester (wt-prbs), sigma-delta v1 (wt-sdadc), ADPCM v1 (wt-adpcm), the refp
+doc edits, and the three fpga-arty commits.  None of them touches src/ (refp's src entries are the parked
+stack-experiment configs + two unused cfgmem stack modules), so rs2's netlist and GLS stay valid.
+Done: 0edc5f8 (the imports; prism_tests.py / test.py / models.py merged by hand - git apply -3 of the
+sibling diffs mangled the appended-class conflicts, so the classes were appended from the sibling files and
+the import lines inserted after chroma_vga_px), a2d9c02 = merge of fpga-arty.  ADPCM v1 lives in
+docs/notes/attic/adpcm_v1.  prism-test-pcb (7 commits, the board design) left as its own branch.
+RTL check: runs/rtl_merge.log = test_ps2_host_deb, test_prbs, test_sdadc, test_sddac, test_cnt_paths.
+RTL check PASS 5/5 (test_cnt_paths, test_ps2_host_deb, test_prbs, test_sdadc, test_sddac; the "2 clocks per bit FAILS" line is the PRBS test's expected-failure sweep point).
