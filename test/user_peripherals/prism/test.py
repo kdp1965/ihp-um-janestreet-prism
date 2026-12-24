@@ -10,7 +10,8 @@ import cocotb
 
 from user_peripherals.prism.bench import PrismBench
 # A gate-level netlist has no design hierarchy: the tests that probe internal
-# signals (SamplerTest, Timer2Test, TraceMonitor) cannot run on it.
+# signals (SamplerTest, Timer2Test, TraceMonitor, the sigma-delta Peek classes,
+# the MFM PushMon) cannot run on it.
 GATE_LEVEL = os.environ.get("GATES") == "yes"
 # Tiles built without SRAM FIFOs (PRISM_SRAM_FIFO=0) cannot run the tests that
 # stream from them, trace into them or read the constant table through them.
@@ -271,11 +272,11 @@ async def test_adpcm(dut):
 # ---- sigma-delta ADC (count into the FIFO) and PDM DAC on the counter paths (2026-12-23) ----
 from user_peripherals.prism.prism_tests import SdAdc2Test, SdDac2Test
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_sdadc2(dut):
     await run(dut, SdAdc2Test)
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_sddac2(dut):
     await run(dut, SdDac2Test)
 
@@ -283,11 +284,11 @@ async def test_sddac2(dut):
 # ---- sigma-delta capture runs for the plots (2026-12-23; SIM_BUILD=sim_build/sdplot WAVES=0) ----
 from user_peripherals.prism.prism_tests import SdPlotDacTest, SdPlotAdcTest
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_sdplot_dac(dut):
     await run(dut, SdPlotDacTest)
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_sdplot_adc(dut):
     await run(dut, SdPlotAdcTest)
 
@@ -295,19 +296,19 @@ async def test_sdplot_adc(dut):
 # ---- MFM floppy: flux capture, playback, hardware decoder (2026-12-23; SIM_BUILD=sim_build/mfm) ----
 from user_peripherals.prism.mfm_tests import MfmFluxTest, MfmLoopTest, MfmDecTest, MfmRealTest
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_mfm_flux(dut):
     await run(dut, MfmFluxTest)
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_mfm_loop(dut):
     await run(dut, MfmLoopTest)
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_mfm_dec(dut):
     await run(dut, MfmDecTest)
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: probes the shard's state / FIFO pushes
 async def test_mfm_real(dut):
     await run(dut, MfmRealTest)
 

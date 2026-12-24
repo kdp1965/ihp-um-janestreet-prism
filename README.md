@@ -341,7 +341,16 @@ with pins, datapath use and how it was verified, are in
 | PS/2 host | `ps2_host` | one shard |
 | SpaceWire link | `spw_tx`, `spw_rx` | one shard each; a full link when fractured |
 | VGA frame buffer, 160 x 120 RGB222 | `vga_px`, `vga_ln` | one shard each, always as a pair |
-| Hardware unit tests | `fifo_loop`, `edge`, `const_tab`, `counter`, `count3`, `spw_fct_stub` | - |
+| USB full-speed device | `usb_fs` | unfractured, both FIFOs |
+| USB host, full and low speed | `usb_fs_host`, `usb_ls_host` | unfractured, both FIFOs |
+| LIN 2.x slave | `lin_slave` | unfractured, both FIFOs |
+| MIL-STD-1553B remote terminal | `m1553_rx`, `m1553_tx` | one shard each, fractured pair |
+| PS/2 host, debounced CLK | `ps2_host_deb` | unfractured |
+| IMA ADPCM decoder | `adpcm` | unfractured, both FIFOs |
+| Sigma-delta DAC (PWM, PDM) and ADC | `sddac`, `sddac2`, `sdadc`, `sdadc2` | one shard each |
+| PRBS-7 bit-error-rate tester | `prbs_gen`, `prbs_chk` | one shard each, a loop when fractured |
+| Floppy MFM: flux capture, playback, decoder | `mfm_flux`, `mfm_play`, `mfm_dec` | one shard each |
+| Hardware unit tests | `fifo_loop`, `edge`, `const_tab`, `counter`, `count3`, `cnt_paths`, `spw_fct_stub` | - |
 
 ## Verification
 
@@ -352,20 +361,20 @@ chroma; the others cover what has been taken further so far.
 
 | Level | What runs | Where |
 | --- | --- | --- |
-| **1. RTL simulation** | 44 cocotb tests. Each loads a chroma through the CFGMEM loader exactly as software does, then drives the pins with a model of the other device (an I2C slave, a CAN node, a USB host, a JTAG TAP, a SpaceWire peer and so on) and checks the bytes and the timing. | `test/user_peripherals/prism/` |
-| **2. Gate-level simulation** | The same tests, unchanged, on the netlist of the layout. Three that probe internal signals are skipped there. | same, with `GATES=yes` |
+| **1. RTL simulation** | 132 cocotb tests. Each loads a chroma through the CFGMEM loader exactly as software does, then drives the pins with a model of the other device (an I2C slave, a CAN node, a USB host, a JTAG TAP, a SpaceWire peer and so on) and checks the bytes and the timing. | `test/user_peripherals/prism/` |
+| **2. Gate-level simulation** | The same tests, unchanged, on the netlist of the layout. Ten that probe internal signals (a shard's state or FIFO pushes every clock) are skipped there. | same, with `GATES=yes` |
 | **3. Firmware tests** | TinyQV programs running from simulated QSPI flash and PSRAM: the CFGMEM loader, the SDK calls, both DMA engines, Ethernet from and to memory, VGA from the frame buffer. | `test/programs/` |
 | **4. FPGA board** | The design on a Digilent Arty A7 with the real QSPI Pmod, running NuttX. | `fpga/arty_a7/`, [docs/chroma_verification_log.md](docs/chroma_verification_log.md) |
 
-Current state of the layout in `local_build/` (run `gamepad_b`):
+Current state of the layout candidate (run `rs2`, LibreLane 3.1.0, the SRAMs stacked at the right edge):
 
 | Check | Result |
 | --- | --- |
-| RTL suite | 57 of 57 pass (8 CPU, 1 program, 2 UART, 44 PRISM, 1 CFGMEM, 1 gamepad) |
-| Gate-level suite | 53 pass, 3 skipped by design, 0 fail |
+| RTL suite | 145 of 145 pass (8 CPU, 1 program, 2 UART, 132 PRISM, 1 CFGMEM, 1 gamepad) |
+| Gate-level suite | 8 of 8 CPU / basic tests; PRISM suite 118 pass, 10 skipped by design (white-box), 0 fail |
 | DRC, LVS, antenna | 0 errors each |
 | Power grid | all VPWR and VGND shapes connected |
-| Timing, 14.5 ns clock with 5 % derate | meets at the typical and fast corners; the slow corner (1.08 V, 125 C) misses setup by 6.2 ns |
+| Timing, 14.5 ns clock with 5 % derate | meets at the typical (+0.60 ns) and fast corners (hold +0.07 ns); the slow corner (1.08 V, 125 C) misses setup by 7.3 ns |
 
 The firmware tests were last run at gate level on the previous layout, not
 on this one.

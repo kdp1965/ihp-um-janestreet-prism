@@ -352,3 +352,13 @@ dropped, no answers (token bursts of 45 edges with no reply in the capture).  LS
 TRAP: make does not rebuild on LS_DEFS changes -> `make -B` (runs 9-11 were stale binaries).
 FINAL (run 16, 6-nop keep-alive 1.6 us, 8 ms polls, user typing "Hello..."): 203 KBD reports / 35 s, 0 timeouts,
 5 CRC errors recovered.  usb_ls_host = FPGA-verified.  Committed on cnt-paths.
+
+## rs2 gate level (2026-12-24 ~04:00): PASS
+
+Basic suite 8/8.  PRISM suite 128 tests: 117 pass, 3 skipped by design, 8 FAIL - all eight the same thing: the
+new tests (adpcm, sdadc2, sddac2, sdplot_dac, mfm_flux/loop/dec/real) probe dut.user_project.i_peripherals...
+(trace_si, fifo_op, curr_si) and the flattened netlist has no hierarchy; no netlist defect.  Fix: the seven
+whose checks rest on the probes skip at gate level (skip=GATE_LEVEL, like trace/timer2/sampler); AdpcmTest's
+clock counting made RTL-only and the test re-run at gate level: PASS (334 samples bit-exact, runs/rs2_gl_adpcm.log).
+=> rs2 gate level: 118 pass, 10 skipped (white-box), 0 fail.  Full RTL suite re-run: runs/rtl_suite_cnt.log.
+Full RTL suite on cnt-paths (2026-12-24 ~04:40): 145/145 (8 CPU, 1 program, 2 UART, 132 PRISM, 1 CFGMEM, 1 gamepad), runs/rtl_suite_cnt.log.  README verification section updated to rs2.

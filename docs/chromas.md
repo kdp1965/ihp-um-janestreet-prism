@@ -27,7 +27,7 @@ host) for bytes to send and FIFO A (read by the host) for bytes received.
 | Level | Meaning |
 | --- | --- |
 | **RTL** | The named cocotb test in `test/user_peripherals/prism/`, which loads the chroma through the CFGMEM loader and drives the pins with a model of the other device. |
-| **Gate level** | The same test, unchanged, on the netlist of the layout. Every chroma test below passed on the current layout candidate (`scr60`, 2026-12-22: the PRISM suite at 113 tests, 0 failures, 3 skipped; earlier `gamepad_b`, 41 tests), unit delay. |
+| **Gate level** | The same test, unchanged, on the netlist of the layout. On the current candidate (`rs2`, 2026-12-24) the PRISM suite ran 128 tests at gate level: 118 passed, 10 skipped by design because they probe internal signals (trace, timer 2, the sampler, the sigma-delta Peek monitors, the MFM push monitor), 0 failed. |
 | **FPGA** | Run on the Arty A7 build with real hardware. Recorded in [chroma_verification_log.md](chroma_verification_log.md). |
 
 **FPGA status at a glance.**  Only the VGA pair has been run on the board

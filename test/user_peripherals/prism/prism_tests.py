@@ -5436,7 +5436,9 @@ class AdpcmTest(PrismTest):
 
     async def run(self):
         tqv, bench, dut = self.tqv, self.bench, self.dut
-        core = dut.user_project.i_peripherals.i_prism.i_prism
+        # white-box clock counting (the shard's state every clock) at RTL only: a gate-level
+        # netlist has no hierarchy, there the test checks the decoded samples and the registers
+        core = None if os.environ.get("GATES") == "yes" else dut.user_project.i_peripherals.i_prism.i_prism
 
         self.log("configure: counter mode, compare 0x10000, K0 = 88, K1 = 0xFF, COMPARE = 1, MASK3 = 0xFE, flags on 16-19")
         await tqv.write_word_reg(REG_CFG2, 0x876E)                 # 16 = flag2, 17-19 = comm[1..3]
@@ -5455,6 +5457,8 @@ class AdpcmTest(PrismTest):
         busy = {"n": 0, "episodes": []}
         async def monitor():
             last = 0
+            if core is None:
+                return
             while True:
                 await RisingEdge(dut.clk)
                 si = int(core.curr_si[0].value)
@@ -5491,12 +5495,15 @@ class AdpcmTest(PrismTest):
             await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
             assert not await bench.irq()
             assert await bench.curr_state() == 0
-            assert len(busy["episodes"]) == 1, busy["episodes"]
-            clocks = busy["episodes"][0]
+            if core is None:
+                clocks = 0
+            else:
+                assert len(busy["episodes"]) == 1, busy["episodes"]
+                clocks = busy["episodes"][0]
             if clamped:
                 stats["clamped"] += 1
-                assert clocks <= 32, f"clamped sample took {clocks} clocks"
-            else:
+                assert core is None or clocks <= 32, f"clamped sample took {clocks} clocks"
+            elif core is not None:
                 want = self.busy_clocks(nibble, index)
                 assert clocks == want, f"nibble {nibble:#x} step {step} index {index}: {clocks} clocks, expected {want}"
             stats["samples"] += 1
@@ -5560,7 +5567,7 @@ class AdpcmTest(PrismTest):
         assert await tqv.read_byte_reg(REG_COUNT2) == ref.index
         total = sum(busy["episodes"])
         self.log(f"    burst: {len(busy['episodes'])} samples in {total} busy clocks")
-        assert len(busy["episodes"]) == 16 and total <= 16 * 32
+        assert core is None or (len(busy["episodes"]) == 16 and total <= 16 * 32)
         await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
 
         mon.kill()
