@@ -331,3 +331,24 @@ the import lines inserted after chroma_vga_px), a2d9c02 = merge of fpga-arty.  A
 docs/notes/attic/adpcm_v1.  prism-test-pcb (7 commits, the board design) left as its own branch.
 RTL check: runs/rtl_merge.log = test_ps2_host_deb, test_prbs, test_sdadc, test_sddac, test_cnt_paths.
 RTL check PASS 5/5 (test_cnt_paths, test_ps2_host_deb, test_prbs, test_sdadc, test_sddac; the "2 clocks per bit FAILS" line is the PRBS test's expected-failure sweep point).
+
+## USB low-speed host on a real keyboard (2026-12-24, ~23:40-00:10)
+
+User's wired LS keyboard (1A2C:2C27) on the host port, usbhost_ls (make LS=1) on the cnt60 bitstream.
+Run 1: attach, reset, GET_DESCRIPTOR(8) at addr 0 OK, SET_ADDRESS "ok", nothing at addr 1.  Diag build:
+18-byte read at addr 0 = 0 retries (ACKs fine); after SET_ADDRESS the device still at addr 0.  3 ms recovery
+with NO keep-alive -> addr 1 answers -> full enumeration; afterwards, with keep-alives, 100 % timeouts.
+1.33 us vs 2 us SE0: no difference.  No keep-alive + 8 ms polls: all NAK, 0 timeouts, hid=0 (device dozes).
+No keep-alive + 1 ms polls: 43 key reports / 10 s, 79k transactions / 40 s, 0 timeouts.  => the forced-EOP
+keep-alive through the bus-reset hook breaks the link (device or our receiver: open, needs the Saleae on
+D+/D- = ui_in[4]/[5]).  main.c: LS defaults now LS_NO_KEEPALIVE + HID_POLL_MS 1 (-DLS_KEEPALIVE restores),
+LS diagnostics kept under USB_LS.  Docs: chromas.md usb_ls_host, verification log entry 48, README table
+(13 FPGA-verified).  Logs: scratchpad usbls_run1..8.log.
+ROOT CAUSE (Saleae CH0 = D+ ui_in[4], CH1 = D- ui_in[5], scratchpad usb_capture.py / usb_analyse.py, captures
+usbcap1..3, usbcap_ka3/5, usbcap_nop6/12): the keep-alive SE0 was 3.0 us on the bus for ANY rdcycle loop setting
+(floor of the loop + stores; 2 back-to-back stores = 0.4 us) -> the device treats >= 2.5 us as RESET -> address
+dropped, no answers (token bursts of 45 edges with no reply in the capture).  LS_KA_NOPS: 6 nops = 1.6 us OK,
+12 = 2.4 us OK (SET_IDLE ok, 0 timeouts, NAKs at 8 ms polls).  Defaults now: keep-alive on, 6 nops, 8 ms polls.
+TRAP: make does not rebuild on LS_DEFS changes -> `make -B` (runs 9-11 were stale binaries).
+FINAL (run 16, 6-nop keep-alive 1.6 us, 8 ms polls, user typing "Hello..."): 203 KBD reports / 35 s, 0 timeouts,
+5 CRC errors recovered.  usb_ls_host = FPGA-verified.  Committed on cnt-paths.

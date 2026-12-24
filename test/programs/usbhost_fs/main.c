@@ -74,6 +74,9 @@ extern const uint32_t chroma_usb_fs_host_pinmuxReg;
 #endif
 #define RDCYCLE_HZ              (CLK_HZ / 8u)              /* rdcycle counts once per 8-clock instruction cycle */
 #define MS_CYCLES               (RDCYCLE_HZ / 1000u)
+#ifndef HID_POLL_MS
+#define HID_POLL_MS             8                          /* the HID interrupt endpoints' polling period */
+#endif
 
 #define SH1(r)                  (PRISM_SHARD_BASE(1) + (r))
 #define PRISM_REG_LIMIT3        (PRISM_SHARD_BASE(0) + PRISM_SH_COUNT3 + 1)
@@ -84,7 +87,21 @@ extern const uint32_t chroma_usb_fs_host_pinmuxReg;
 #define CFG3_USB_FS             (4u | (1u << 3) | ((BIT_CLOCKS / 8) << 4) | (1u << 8) | (1u << 30) | (1u << 31))
                                 /* pin 4, enable, steps of 4 clocks per half bit (5 at 60 MHz), shifter <- recovered bit, NRZI RX, NRZI TX */
 #define PRELOAD2_USB            ((BIT_CLOCKS - 1) | (1u << 31))   /* the transmitter's bit clock, low speed */
-#define KEEPALIVE_CYCLES        (RDCYCLE_HZ / 500000u)     /* 2 us of SE0: an EOP is two bit times, 1.33 us */
+/* The keep-alive: an EOP (SE0 for two low-speed bit times, 1.33 us) forced through the bus-reset
+   hook every millisecond in place of the SOF.  Its length is CPU-timed, and that was the bug found on
+   the board (2026-12-24, a 1A2C:2C27 "USB Keyboard"): the rdcycle loop as first written could not
+   make a pulse shorter than 3.0 us on the bus (the Saleae on D+ / D-), the device took every pulse
+   for a bus RESET (the spec lets it from 2.5 us), dropped its address after SET_ADDRESS and answered
+   no token until the next one.  Timed by LS_KA_NOPS nops between the two stores (one instruction is
+   8 clocks): 6 nops = 1.6 us, 12 = 2.4 us, both accepted; the loop's 3.0 us and 2 us + overhead were
+   not; two back-to-back stores give 0.4 us, which is no EOP.  -DLS_NO_KEEPALIVE drops it (polling
+   every millisecond keeps a keyboard awake then; at 8 ms polls it dozes and reports no keys). */
+#ifndef LS_KA_NOPS
+#define LS_KA_NOPS              6
+#endif
+#ifndef KEEPALIVE_CYCLES
+#define KEEPALIVE_CYCLES        (RDCYCLE_HZ * 4u / 3000000u) /* 1.33 us of SE0 = an EOP, two low-speed bit times (2 us plus the write latency reached the 2.5 us a device may take for a RESET: the keyboard dropped its address every millisecond) */
+#endif
 #else
 #define CFG3_USB_FS             (4u | (1u << 3) | (BIT_CLOCKS << 4) | (1u << 8) | (1u << 9) | (1u << 30) | (1u << 31))
                                 /* pin 4, enable, half clocks per half bit, shifter <- recovered bit, DDR, NRZI RX, NRZI TX */
@@ -281,10 +298,24 @@ static void sof(void)
 #ifdef USB_LS
     uint32_t t0;
     n_sof++;
+#ifdef LS_NO_KEEPALIVE
+    return;                                     /* no keep-alives (see LS_NO_KEEPALIVE above) */
+#endif
+#ifdef LS_KA_B2B
+    prism_write_byte(PRISM_REG_HOST, 0x02);     /* back-to-back: the SE0 is the two stores' spacing */
+    prism_write_byte(PRISM_REG_HOST, 0x00);
+    (void)t0;
+#elif defined(LS_KA_NOPS)
+    prism_write_byte(PRISM_REG_HOST, 0x02);     /* the SE0 timed by LS_KA_NOPS nops (one instruction = 8 clocks) */
+    asm volatile(".rept %0\n nop\n .endr" :: "i"(LS_KA_NOPS));
+    prism_write_byte(PRISM_REG_HOST, 0x00);
+    (void)t0;
+#else
     prism_write_byte(PRISM_REG_HOST, 0x02);
     t0 = read_cycle();
     while (elapsed(t0) < KEEPALIVE_CYCLES) ;
     prism_write_byte(PRISM_REG_HOST, 0x00);
+#endif
     return;
 #endif
     uint8_t t[3];
@@ -531,15 +562,50 @@ static bool enumerate(void)
     }
     mps0 = buf[7];
     dputs("  bMaxPacketSize0 "); dput_dec(mps0); dnl();
+#ifdef USB_LS
+    {   /* diagnostic: a 3-packet read at address 0 proves the host's ACKs reach the device
+           (a lost ACK makes the device repeat DATA1: "retransmission" retries) */
+        uint32_t r0 = n_retry, c0 = n_crc, t0 = n_timeout;
+        n = get_descriptor(0, 1, 0, 0, 18);
+        print_result("LS diag: GET_DESCRIPTOR device (18) at address 0", n);
+        dputs("  LS diag: retries +"); dput_dec(n_retry - r0); dputs(" crc +"); dput_dec(n_crc - c0);
+        dputs(" timeouts +"); dput_dec(n_timeout - t0); dnl();
+        wait_ms(5);
+    }
+#endif
 
     n = control_nodata(0, set_address);
     print_result("SET_ADDRESS 1", n);
     if (n < 0) return false;
     addr = 1;
+#ifdef USB_LS
+    {   /* diagnostic: the recovery wait WITHOUT keep-alives (3 ms idle is still short of a suspend),
+           then one SETUP at address 1 with no keep-alive in between */
+        uint32_t t0 = read_cycle();
+        while (elapsed(t0) < 3 * MS_CYCLES) ;
+        n = get_descriptor(addr, 1, 0, 0, 8);
+        print_result("LS diag: GET_DESCRIPTOR (8) at address 1, no keep-alives since SET_ADDRESS", n);
+        if (n < 8) {
+            int m = get_descriptor(0, 1, 0, 0, 8);
+            print_result("LS diag: GET_DESCRIPTOR (8) at address 0, still no keep-alives", m);
+        }
+        t_sof = read_cycle();
+    }
+#else
     wait_ms(5);
+#endif
 
     n = get_descriptor(addr, 1, 0, 0, 18);
     print_result("GET_DESCRIPTOR device", n);
+#ifdef USB_LS
+    if (n < 18) {   /* diagnostic: did the device keep address 0? */
+        int m = get_descriptor(0, 1, 0, 0, 8);
+        print_result("LS diag: GET_DESCRIPTOR (8) at address 0 after SET_ADDRESS", m);
+        dputs(m >= 8 ? "  LS diag: the device still answers at address 0 (it did not take the address)" :
+                       "  LS diag: the device answers neither address");
+        dnl();
+    }
+#endif
     if (n < 18) return false;
     dputs("  USB "); dput_hex(buf[3], 1); debug_uart_putc('.'); dput_hex(buf[2], 2);
     dputs(" class "); dput_hex(buf[4], 2); debug_uart_putc('/'); dput_hex(buf[5], 2); debug_uart_putc('/'); dput_hex(buf[6], 2);
@@ -923,7 +989,7 @@ int main(void)
         if (hid) {
             wait_ms(20);
             hid = hid_setup(1) == 0;
-            if (hid) { dputs("HID: polling "); dput_dec(hid_n); dputs(" interrupt endpoint(s) every 8 ms; type or move"); dnl(); }
+            if (hid) { dputs("HID: polling "); dput_dec(hid_n); dputs(" interrupt endpoint(s) every "); dput_dec(HID_POLL_MS); dputs(" ms; type or move"); dnl(); }
         }
         if (ok && !ftdi && !hid && dev_class != 0x08) { dputs("not an FTDI serial, mass-storage or HID device: enumeration only"); dnl(); }
 
@@ -935,7 +1001,7 @@ int main(void)
 #else
             if (ok) sof_tick();                                 /* keep the device out of suspend */
 #endif
-            if (hid && elapsed(t_hid) >= 8 * MS_CYCLES) {
+            if (hid && elapsed(t_hid) >= HID_POLL_MS * MS_CYCLES) {
                 t_hid = read_cycle();
                 hid_poll(1);
             }

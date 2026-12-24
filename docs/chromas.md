@@ -52,7 +52,7 @@ as the board work proceeds.
 | [usb_ls](#usb_ls) | USB low-speed device | unfractured | `test_usb_device` | enumerated by a Mac (2026-12-20) |
 | [usb_fs](#usb_fs) | USB full-speed device | unfractured | `test_usb_fs_device`, `test_usb_fs_48` | enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM (2026-12-21) |
 | [usb_fs_host](#usb_fs_host) | USB full-speed host | unfractured | `test_usb_fs_host`, `test_usb_fs_host_4` | enumerates an FTDI cable, a thumb drive and a wireless keyboard / mouse dongle (HID reports), bulk loopback, boot sector read (2026-12-22) |
-| [usb_ls_host](#usb_ls_host) | USB low-speed host | unfractured | `test_usb_ls_host` | not yet run (no low-speed device on the bench; the keyboard dongle turned out to be full speed) |
+| [usb_ls_host](#usb_ls_host) | USB low-speed host | unfractured | `test_usb_ls_host` | a low-speed keyboard enumerated and polled, key reports decoded (2026-12-24) |
 | [eth_tx](#eth_tx) | 10BASE-T transmit | one shard | `test_ethernet_tx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
 | [eth_rx](#eth_rx) | 10BASE-T receive | one shard | `test_ethernet_rx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
 | [can_tx](#can_tx) | CAN 2.0A transmit | one shard | `test_can_tx`, `test_can_loop` | not yet run |
@@ -508,8 +508,18 @@ bus-reset hook.
   reset, SETUP + DATA0 ACKed, IN with DATA1 ACKed by the chroma, NAK, no
   answer, bad CRC, zero-length OUT, SOF without an interrupt, SETUP to
   address 5 endpoint 1.  Passes (2026-12-23).
-- Not yet on the board: the wireless keyboard / mouse dongle on the bench
-  is a full-speed device (enumerated by `usb_fs_host`).
+- Board, `usbhost_ls` (2026-12-24): a wired low-speed keyboard (1A2C:2C27,
+  USB 1.10, bMaxPacketSize0 8, two HID interfaces) enumerates, SET_IDLE and
+  SET_PROTOCOL boot are accepted, and its boot keyboard endpoint polled every
+  8 ms delivers key reports (203 in 35 s of typing, 0 timeouts in 8 800
+  transactions, 5 CRC errors recovered by retransmission).  The bug on the way there was in the program, not
+  the chroma: the keep-alive, an EOP forced through the bus-reset hook every
+  millisecond, was timed by an rdcycle loop whose shortest pulse on the bus
+  was 3.0 us (Saleae on D+ / D-), and the device took each one for a bus
+  reset (allowed from 2.5 us): it dropped its address after SET_ADDRESS and
+  answered no token afterwards (the capture shows the IN tokens with no
+  reply).  Timed by six nops between the two stores the pulse is 1.6 us and
+  everything works; 2.4 us works too, 0.4 us (back-to-back stores) is no EOP.
 
 ## eth_tx
 

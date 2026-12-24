@@ -29,7 +29,7 @@ takes shard 0 with both FIFOs; a pair is two chromas that run together, one
 per shard) and how far it has been verified.  Every chroma passes its RTL
 test and, where the test does not probe internal signals, the same test at
 gate level; "FPGA" means it has also run on the Arty A7 build against real
-hardware.  49 chromas (7 of them unit tests of the datapath), 12 verified on
+hardware.  49 chromas (7 of them unit tests of the datapath), 13 verified on
 the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 [docs/chroma_verification_log.md](docs/chroma_verification_log.md).
 
@@ -49,7 +49,7 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | `usb_ls` | 32 | unfractured | FPGA: enumerated by a Mac, nsh console over vendor requests |
 | `usb_fs` | 32 | unfractured | FPGA: enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM |
 | `usb_fs_host` | 24 | unfractured | FPGA: FTDI cable loopback, thumb drive boot sector, keyboard + mouse dongle under NuttX |
-| `usb_ls_host` | 24 | unfractured | simulation (no low-speed device on the bench) |
+| `usb_ls_host` | 24 | unfractured | FPGA: a low-speed keyboard enumerated and polled, key reports decoded |
 | `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet under NuttX |
 | `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
 | `can_tx` | 13 | one shard; pair with can_rx | simulation |

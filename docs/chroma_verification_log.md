@@ -730,3 +730,29 @@ Open:
     `make LS=1` builds `usbhost_ls.hex` (keep-alives in place of SOFs, a
     low-speed device detected by D− high); no low-speed device on the bench
     yet.
+48. **The low-speed host on a real keyboard (2026-12-24).**  A wired
+    low-speed keyboard (1A2C:2C27 "USB Keyboard", USB 1.10, bMaxPacketSize0
+    8, boot keyboard on endpoint 0x81 and a second HID interface on 0x82,
+    interval 10 ms) on the host port.  First run: attach seen on D−, bus
+    reset, the device descriptor read at address 0, SET_ADDRESS accepted,
+    then nothing at address 1.  Diagnostics in the program: an 18-byte
+    three-packet read at address 0 passed with no retries (the host's ACKs
+    reach the device); after SET_ADDRESS the device still answered at
+    address 0 (it never took the address); waiting the recovery time
+    without keep-alives, address 1 answered and the enumeration went
+    through, and then with keep-alives between transactions every request
+    timed out again.  With the keep-alive removed everything passed (1 ms
+    polls: 43 key reports in ten seconds, 79 000 transactions in 40 s, 0
+    timeouts; 8 ms polls: NAKs but no keys, the keyboard dozes).  The Saleae
+    on D+ / D− then showed the cause: the keep-alive's SE0 was 3.0 us on the
+    bus whatever the rdcycle loop asked for (2 us or 1.33 us: the loop's
+    floor), and a device may take any SE0 over 2.5 us for a bus reset; the
+    IN tokens after it stand alone in the capture, no answer.  Six nops
+    between the two stores make a 1.6 us pulse (twelve: 2.4 us), and with it
+    the 8 ms polling runs with 0 timeouts and key reports: 203 reports in
+    35 s of typing ("Hello" with Left Shift and on), 8 800 transactions, 5
+    CRC errors recovered by the device's retransmission.  `usbhost_ls`
+    now times the keep-alive that way; `make -B` when changing `LS_DEFS`
+    (the objects do not depend on the flags).  Lesson for the chroma: an
+    SE0 the state machine timed itself (two bit times from count1) would
+    not have depended on the CPU's instruction timing.
