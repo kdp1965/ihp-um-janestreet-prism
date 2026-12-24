@@ -408,3 +408,53 @@ rs2_fix (try 3) SIGNED OFF 16:08 UTC: every metric identical to rs2 (DRC/LVS/ant
 +0.068, IR drop 0.25 mV), nl/pnl byte-identical, LEF differs only in the VGND rect (1718.90-1721.00, 2.1 um) and
 the OBS blanket around it; tt/precheck pin_check passes on the new LEF+GDS locally.  PROMOTED: local_build <-
 runs/rs2_fix/final; pushed as the corrected candidate.
+
+## 2026-12-24 (later): CI test workflow red on 1db65ff; README restructure for the judges
+
+- GitHub test workflow on 1db65ff FAILED: PRISM suite 122/132.  test_mfm_loop, test_mfm_dec,
+  test_mfm_real open the real flux captures (test/mfm_flux/..., deliberately not in the repo) ->
+  FileNotFoundError; the seven tests after them (lin, lin_rates, m1553, m1553_rate, prbs, sdadc,
+  sddac) then failed inside tqv.reset (send_instr: qspi_flash_select stayed 1) within 70 clocks
+  each = a cascade from the crashed test, not their own fault.  The local 145/145 ran in wt-cnt
+  where the captures exist.  Fix (uncommitted, main worktree): mfm_tests.have_real() / HAVE_REAL;
+  loop and dec log "skipped: the real flux captures are not present" and return before their real
+  parts; test_mfm_real is skip=GATE_LEVEL or not HAVE_REAL.  Checked locally three ways
+  (scratchpad/mfm_check.sh, SIM_BUILD=sim_build/mfmchk): captures absent -> loop/dec log the skip and
+  pass, lin passes; captures present -> 5/5 incl. the real-disk parts; captures absent with
+  test_mfm_real forced by TESTCASE (TESTCASE ignores skip=) -> 2/2 with the in-test guard.  gds/precheck PASSED on 1db65ff;
+  gl_test still running (MFM tests are white-box, skipped at gate level).
+  OPEN: why a crashed test breaks the next test's reset (a stray driver or model task surviving
+  cocotb's task kill?) - any future crash would again take the rest of the suite with it.
+- README restructure in the main worktree (JUDGE_PLAN.md at the root, git-excluded; old README in
+  docs/notes/attic/README_2026-12-24.md): new opening + reading guide + order, flexibility chapter
+  (18 no-RTL-change chromas, feature reuse table), one chroma table, dark diagram variants
+  (docs/diagrams/*_dark.png, <picture> in the README, Makefile builds both), bit recoverer /
+  NRZI transmitter / CFGMEM wording fixed, d2_chip text fixes.  ~/bin/mdview = pandoc viewer.
+- Gate-level evidence (user's decision): the gds workflow's gl_test job is REMOVED (comment in
+  gds.yaml says why: the PRISM GL suite is ~4.5 h locally, the RTL test workflow alone 2.5 h on the
+  runners, the 6 h job limit was never met).  Instead test/gate_level/run_gl.sh runs the basic and
+  PRISM suites on test/gate_level_netlist.v and the logs + cocotb results go into test/gate_level/
+  (committed).  TRAP found on the way: test/gate_level_netlist.v is git-IGNORED, so each worktree
+  has its own copy; the main worktree's was an older netlist (369k diff lines against rs2's), only
+  wt-cnt's was rs2's.  Refreshed from local_build/nl (== rs2 == rs2_fix) and the clean run started
+  2026-12-24 ~20:05 UTC with the current test.py (white-box skips in place), so the committed logs
+  will be one clean run, not the 117/8/3 log + ADPCM re-run of the sign-off.
+- PS/2 board re-test of the ORIGINAL 16-state chroma (user: 1 nF from ui_in[2] = CLK to GND added; board
+  powered down -> `make fpga BIT=wt-cnt/fpga/arty_a7/build/prism_arty_cnt60.bit`, then
+  `/usr/local/bin/python3.11 board_test.py ../../test/ps2.hex debug 40 /dev/cu.usbserial-210319A288761`
+  (the homebrew python3 has no pyserial)): ff -> fa aa 00, f2 -> fa 00, f4 -> fa, then 3185 bytes =
+  1059 movement packets, 0 errors in 40 s (2026-12-22 without the cap: 34 bytes, 8 errors).  So the
+  crosstalk was the board, and either fix works: the cap, or ps2_host_deb in the chroma.
+- UART pair on the board (user: FTDI adapter /dev/cu.usbserial-FTEIOAIE cross-connected): new program
+  test/programs/uart (fractured uart_tx / uart_rx, echo = byte + 1, BAUD=) + uart_peer.py (host trials,
+  opens the Arty UART itself = reset).  Wiring detours: J_UART is TinyQV's UART (uo0 / ui7), then the
+  adapter's TX/RX swapped (ui_in all 0 = the row pull-downs).  Then 115200: 3528 bytes each way, 0 errors;
+  921600 / 2 M / 3 Mbaud (20 clk/bit): 2328 bytes each, 0 errors.  Confusing hour: board_test.py opens the
+  UART (reset) 1.5 s BEFORE flashing, so the previous image answered my first trials (the "lagging
+  behaviour" / fake loopback).  Documented in chromas.md, chroma_verification_log.md, README tables.
+- docs/chromas.md brought in line with the README (user: "the README is accurate"): the FPGA column of
+  the summary now matches the library table (encoder, VGA, ADPCM, sddac2, both PS/2, UART), and the 14
+  chromas that had no section got one (ps2_host_deb, lin_slave, m1553 pair, adpcm, sddac, sddac2, sdadc,
+  sdadc2, prbs pair, mfm_flux / play / dec; cnt_paths in the unit table): 42 sections.  Gate-level lines:
+  sddac / sdadc / prbs say "see the current run" until the local GL run on the submitted netlist ends
+  (they were not in the rs2 GL log); mfm*, sddac2, sdadc2 are the white-box skips.

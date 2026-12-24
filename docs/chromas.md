@@ -30,23 +30,28 @@ host) for bytes to send and FIFO A (read by the host) for bytes received.
 | **Gate level** | The same test, unchanged, on the netlist of the layout. On the current candidate (`rs2`, 2026-12-24) the PRISM suite ran 128 tests at gate level: 118 passed, 10 skipped by design because they probe internal signals (trace, timer 2, the sampler, the sigma-delta Peek monitors, the MFM push monitor), 0 failed. |
 | **FPGA** | Run on the Arty A7 build with real hardware. Recorded in [chroma_verification_log.md](chroma_verification_log.md). |
 
-**FPGA status at a glance.**  Only the VGA pair has been run on the board
-so far.  Every other entry says "not yet run"; these are to be filled in
-as the board work proceeds.
+**FPGA status at a glance.**  Fifteen chromas have run on the Arty A7
+build against real devices: the UART pair (a USB-serial adapter), the
+encoder (an EC11), both PS/2 hosts (a mouse, a keyboard), the USB device
+and host chromas at both speeds (a Mac, an FTDI cable, a thumb drive, HID
+devices), the Ethernet pair (a LAN switch), the VGA pair (a monitor), the
+ADPCM decoder and the PDM DAC (clips from flash, measured with a Saleae).
+The rest say "not yet run": their verification is the RTL and gate-level
+tests.  The README's chroma library table carries the same column.
 
 ## Summary
 
 | Chroma | Protocol | Machine | RTL test | FPGA |
 | --- | --- | --- | --- | --- |
-| [uart_tx](#uart_tx) | UART transmit, 8N1, CRC-8 | one shard | `test_uart_tx`, `test_uart_loop` | not yet run |
-| [uart_rx](#uart_rx) | UART receive, 8N1, CRC-8 | one shard | `test_uart_rx`, `test_uart_loop` | not yet run |
+| [uart_tx](#uart_tx) | UART transmit, 8N1, CRC-8 | one shard | `test_uart_tx`, `test_uart_loop` | echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors (2026-12-24) |
+| [uart_rx](#uart_rx) | UART receive, 8N1, CRC-8 | one shard | `test_uart_rx`, `test_uart_loop` | echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors (2026-12-24) |
 | [spislave](#spislave) | SPI slave, CRC-8 | one shard | `test_spislave` | not yet run |
 | [spi_master](#spi_master) | SPI master, single / quad | unfractured | `test_spi_master` | not yet run |
 | [i2c_master](#i2c_master) | I2C controller | unfractured | `test_i2c_master` | not yet run |
 | [i2c_slave](#i2c_slave) | I2C target | unfractured | `test_i2c_slave` | not yet run |
 | [onewire](#onewire) | 1-Wire master | unfractured | `test_onewire` | not yet run |
 | [ws2812](#ws2812) | WS2812 LED string | one shard | `test_ws2812`, `test_fractured` | not yet run |
-| [encoder](#encoder) | Quadrature encoder | one shard | `test_encoder`, `test_fractured` | not yet run |
+| [encoder](#encoder) | Quadrature encoder | one shard | `test_encoder`, `test_fractured` | EC11 on the test board, count-exact over eight revolutions (2026-12-24) |
 | [gpio24](#gpio24) | 24-bit GPIO expander | one shard | `test_gpio24` | not yet run |
 | [pio](#pio) | Logic analyser / waveform generator | unfractured | `test_pio` | not yet run |
 | [usb_ls](#usb_ls) | USB low-speed device | unfractured | `test_usb_device` | enumerated by a Mac (2026-12-20) |
@@ -59,12 +64,26 @@ as the board work proceeds.
 | [can_rx](#can_rx) | CAN 2.0A receive | one shard | `test_can_rx`, `test_can_loop` | not yet run |
 | [hdlc_tx](#hdlc_tx) | HDLC transmit | one shard | `test_hdlc_tx`, `test_hdlc_loop` | not yet run |
 | [hdlc_rx](#hdlc_rx) | HDLC receive | one shard | `test_hdlc_rx`, `test_hdlc_loop` | not yet run |
+| [lin_slave](#lin_slave) | LIN 2.x slave | unfractured | `test_lin`, `test_lin_rates` | not yet run |
+| [m1553_rx](#m1553_rx-and-m1553_tx) | MIL-STD-1553B RT, receive | fractured pair | `test_m1553`, `test_m1553_rate` | not yet run |
+| [m1553_tx](#m1553_rx-and-m1553_tx) | MIL-STD-1553B RT, transmit | fractured pair | `test_m1553`, `test_m1553_rate` | not yet run |
 | [jtag_master](#jtag_master) | JTAG controller | unfractured | `test_jtag_master` | not yet run |
 | [swd_host](#swd_host) | ARM SWD host | unfractured | `test_swd_host` | not yet run |
-| [ps2_host](#ps2_host) | PS/2 host port | one shard | `test_ps2_host` | not yet run |
+| [ps2_host](#ps2_host) | PS/2 host port | one shard | `test_ps2_host` | mouse on the test board: 1059 packets, 0 errors with 1 nF on CLK (2026-12-24); one frame in four lost without it (2026-12-22) |
+| [ps2_host_deb](#ps2_host_deb) | PS/2 host port, CLK edges qualified | unfractured | `test_ps2_host_deb` | mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 (2026-12-22) |
 | [spw_tx](#spw_tx) | SpaceWire transmit | one shard | `test_spw_tx`, `test_spw_tx_fractured`, `test_spw_link` | not yet run |
 | [spw_rx](#spw_rx) | SpaceWire receive | one shard | `test_spw_rx`, `test_spw_link` | not yet run |
-| [vga_px + vga_ln](#vga_px-and-vga_ln) | VGA frame buffer | both shards | `test_vga`, `test_vga_pins`, `vga_verify` | **run on the board** |
+| [vga_px + vga_ln](#vga_px-and-vga_ln) | VGA frame buffer | both shards | `test_vga`, `test_vga_pins`, `vga_verify` | 160 x 120 on a monitor from the Tiny VGA Pmod, checked by a second board (2026-12-11) |
+| [adpcm](#adpcm) | IMA ADPCM decoder | unfractured | `test_adpcm` | clips from flash decoded bit-exactly against the Python model (2026-12-24) |
+| [sddac](#sddac) | Sigma-delta DAC, PWM | one shard | `test_sddac` | not yet run |
+| [sddac2](#sddac2) | Sigma-delta DAC, PDM at 60 Mb/s | one shard | `test_sddac2` | PDM into the audio Pmod, spectra measured with a Saleae (2026-12-24) |
+| [sdadc](#sdadc) | Sigma-delta ADC, RC integrator | one shard | `test_sdadc` | not yet run |
+| [sdadc2](#sdadc2) | Sigma-delta ADC, counted window into the FIFO | one shard | `test_sdadc2` | not yet run |
+| [prbs_gen](#prbs_gen-and-prbs_chk) | PRBS-7 generator (BERT) | one shard | `test_prbs` | not yet run |
+| [prbs_chk](#prbs_gen-and-prbs_chk) | PRBS-7 error detector (BERT) | one shard | `test_prbs` | not yet run |
+| [mfm_flux](#mfm_flux) | Floppy MFM flux capture | one shard | `test_mfm_flux`, `test_mfm_loop`, `test_mfm_real` | simulation on real KryoFlux / SCP flux captures; no drive yet |
+| [mfm_play](#mfm_play) | Floppy MFM flux playback | one shard | `test_mfm_loop` | simulation on real flux captures; no drive yet |
+| [mfm_dec](#mfm_dec) | Floppy MFM decoder, HD | one shard | `test_mfm_dec` | simulation on real flux captures; no drive yet |
 | [Unit-test chromas](#unit-test-chromas) | Hardware features | various | see the section | not applicable |
 
 ---
@@ -91,7 +110,14 @@ pin; on request it appends a CRC-8 of the data as a trailer byte.
   own CRC equals the trailer.
 - Firmware, `sdk_check`: loaded and driven through the SDK from TinyQV,
   including the tracer on its DATA state.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA, test board (2026-12-24): fractured with `uart_rx`, a USB-to-serial
+  adapter cross-connected to uo1 / ui0 (`test/programs/uart`, echo as
+  byte + 1 so a wiring loopback cannot pass for the chip): 3528 bytes each
+  way at 115200 (single bytes, all 256 values, 1000 and 2000-byte streams)
+  and 2328 bytes at each of 921600, 2 M and 3 Mbaud (20 clocks per bit), no
+  errors.  Above 115200 the firmware loop, not the chroma, limits a long
+  burst (the FIFO is 16 deep), so those trials pace the bytes.
 
 ## uart_rx
 
@@ -115,7 +141,9 @@ Because every 1-to-0 edge re-centres the bit clock, a baud-rate error of
   back to back; a framing error (the byte is dropped); the CRC checked
   against a reference.
 - RTL, `test_uart_loop`: see `uart_tx`.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA, test board (2026-12-24): see `uart_tx`; the receiver took every
+  byte at 115200 up to 3 Mbaud (20 clocks per bit) from the adapter.
 
 ## spislave
 
@@ -255,7 +283,12 @@ A quadrature rotary encoder decoder with debounce.
 - RTL, `test_encoder`: an encoder model turns both ways at a set speed and
   the position is compared.
 - RTL, `test_fractured`: runs in shard 0 beside `ws2812`.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA, test board (2026-12-24): an EC11 detent encoder (36 detents a
+  revolution) on `ui_in[0:1]`, debounce 300 us, `test/programs/encoder`
+  accumulating count2's signed delta: 399 steps in two minutes of turning,
+  every one +-1, then eight revolutions each way counted exactly +-36.
+  The notes are in `docs/notes/encoder_board_notes.md`.
 
 ## gpio24
 
@@ -666,6 +699,64 @@ aborts and the frame check sequence.
   bits.
 - Gate level: passed.  FPGA: not yet run.
 
+## lin_slave
+
+A LIN 2.x slave node (31 states) on one bus wire: break detection, sync and
+protected identifier, one subscribe frame (the data into FIFO A with the
+checksum verified) and one publish frame (the data from FIFO B with the
+checksum appended), classic or enhanced checksum by the identifier, a
+wake-up pulse on request.  No RTL change: the checksum with its end-around
+carry is the CRC register in counter mode with the 8-bit accumulator.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_lin_slave.v` |
+| Machine | unfractured |
+| Pins | bus level `ui_in[0]` (also the shifter input), pull-low `uo_out[1]` (a transceiver's TXD is its inverse) |
+| Datapath | count1 as the receive bit clock re-centred by the sampler on every falling edge (the UART receiver's scheme) and as the checksum addend, timer 2 as the transmit bit clock, count3 counting dominant ticks for the break, the CRC register in counter mode with acc8 as the checksum, constants for the sync check |
+| Host | PRELOAD = bit - 1 (256 clocks or more), PRELOAD2 the same for transmit; the subscribe data arrives in FIFO A with `crc_ok` as the checksum verdict; publish data is staged in FIFO B. |
+
+**Verification**
+
+- RTL, `test_lin`: a LIN master model at a scaled bit of 320 clocks:
+  subscribe frames of 2 / 4 / 8 bytes with the enhanced checksum and 4 / 8
+  classic (the go-to-sleep request), publish frames of 2 and 8 bytes
+  enhanced and 8 classic (the slave response frame), a PID with a corrupted
+  parity bit, a corrupted checksum (flagged, data in the FIFO), foreign IDs
+  answered by another node, breaks of 10 (ignored), 11, 13 and 26 bits, a
+  wake-up pulse.
+- RTL, `test_lin_rates`: 19.2, 9.6 and 20 kb/s at 60 MHz, the response
+  space and the slave's bit timing measured.
+- Gate level: passed.  FPGA: not yet run.
+
+## m1553_rx and m1553_tx
+
+A MIL-STD-1553B remote terminal as a fractured pair (13 + 13 states): the
+receiver decodes the 1 Mb/s Manchester II bus without the CFG3 recoverer
+(its half-bit field stops short of 1553's 30 clocks and would lock on the
+sync's flats), using count1 as a flat timer that tells a sync half from a
+data flat; the transmitter answers with the status word and data words
+staged in FIFO B after the response delay.  No RTL change.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_m1553_rx.v`, `chromas/chroma_m1553_tx.v` |
+| Machine | fractured: rx in shard 0, tx in shard 1 |
+| Pins | RXD `ui_in[3]`, parity-error pulse `uo_out[3]`; TXD `uo_out[1]`, TXEN `uo_out[2]` |
+| Datapath | rx: count1 as the flat timer, timer 2 as the bit clock at 75 % of each bit, the parity as a latched XOR, comm MSB first, count2 as the bit count, count3 for the address match, constants for the own address; tx: timer 2 as the half-bit clock, count2 for the sync halves, comm from FIFO B, count3 for the parity position |
+| Host | rx: the received words in the FIFO, an interrupt at the end of a message; tx: the status word's two bytes (and a transmit command's data words) in FIFO B before the command arrives.  The shards talk through the fractured inputs 26 / 27 and the semaphore. |
+
+**Verification**
+
+- RTL, `test_m1553`: a bus controller model at a scaled bit of 20 clocks:
+  BC-to-RT 1 / 4 / 32 data words with the status answer timed, RT-to-BC
+  1 / 4 / 7 words from FIFO B, host-chosen status bits, a command for
+  another RT (ignored), parity errors in the command and in a data word
+  (interrupt, no status), messages at the minimum gap.
+- RTL, `test_m1553_rate`: 60 clocks per bit (1 Mb/s at 60 MHz), response
+  time in microseconds.
+- Gate level: passed.  FPGA: not yet run.
+
 ## jtag_master
 
 A JTAG (IEEE 1149.1) controller (14 states).  It generates TCK, walks the
@@ -727,7 +818,45 @@ into.
   with the device's acknowledge and reply, a device that does not
   acknowledge, no device at all, and a command while the device is
   sending.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA, test board with an optical PS/2 mouse (2026-12-22): reset, read-ID
+  and enable-reporting commands answered, movement packets decoded, but one
+  frame in four lost: DATA-to-CLK crosstalk on the board (4.7 k pull-ups,
+  10 k series read-back) made a false CLK falling edge at each DATA 1 to 0
+  transition.  Two fixes, both verified: `ps2_host_deb` qualifies CLK edges
+  in the chroma (0 errors, 2026-12-22); a 1 nF capacitor from the CLK input
+  to ground lets this chroma run unchanged (2026-12-24: 1059 packets, 3185
+  bytes, 0 errors in 40 s).
+
+## ps2_host_deb
+
+The PS/2 host again (24 states, the whole machine), with every CLK edge
+the sampler reports qualified before it is used: a Q state waits COMPARE
+clocks on count2 and looks at CLK again; still low, the edge was real;
+high, it was a glitch and the pending edge is dropped.  Written after the
+test board's mouse showed a dip of a few hundred ns coupled from DATA onto
+CLK at every DATA fall, which the 16-state chroma took for a clock.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_ps2_host_deb.v` |
+| Machine | unfractured |
+| Pins | as `ps2_host`: CLK pull-low `uo_out[1]`, DATA pull-low `uo_out[2]`, CLK level `ui_in[2]`, DATA level `ui_in[3]` |
+| Datapath | as `ps2_host`, plus count2 against COMPARE as the qualifying time (120 clocks = 2 us at 60 MHz: longer than a dip, shorter than the 5 us PS/2 minimum from DATA to CLK) |
+| Host | as `ps2_host`; set COMPARE to the qualifying time. |
+
+**Verification**
+
+- RTL, `test_ps2_host_deb`: everything `test_ps2_host` does, then with the
+  device model coupling a dip onto CLK at every DATA fall as the board's
+  mouse does: every byte right, commands acknowledged through the dip at
+  the acknowledge, and a dip longer than the qualifying time is a clock
+  again.
+- Gate level: passed.
+- FPGA, test board (2026-12-22): the optical mouse that cost `ps2_host`
+  one frame in four: 30 s, 39 bytes, 11 packets, 0 errors; a keyboard's
+  scan codes decoded; NuttX's `tinyqv_ps2.c` on this chroma gives
+  `/dev/mouse0`, the pointer drawn by the board's TUI.
 
 ## spw_tx
 
@@ -829,6 +958,250 @@ them while the next line arrives behind.
     a two-instruction store.  The full record is in
     [chroma_verification_log.md](chroma_verification_log.md).
 
+## adpcm
+
+An IMA ADPCM decoder (30 states): nibbles from FIFO B, one 16-bit PCM
+sample per nibble in the CRC register, an interrupt per sample.  The
+chroma that asked for the 2026-12-23 counter paths (count1 from comm, add
+and subtract into the counter, export a byte, the step ROM).
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_adpcm.v` |
+| Machine | unfractured |
+| Pins | none |
+| Datapath | the CRC register in counter mode as the predictor with one compare for both clamps, count1 as the step halved by the wide shifter between the terms, count2 as the step index with both clamps, the nibble parked in the FSM flags, the step ROM read at count2 |
+| Host | CFG3 counter mode, CRC_EXPECTED 0x10000, K0 88, K1 0xFF; push nibbles into FIFO B (or stream them with the TX DMA), read the sample at CRC minus 32768 on each interrupt. |
+
+**Verification**
+
+- RTL, `test_adpcm`: an encoded clip through the chroma against the IMA
+  reference decoder, every sample equal, both clamps and both index limits
+  exercised.
+- Gate level: passed.
+- FPGA, test board (2026-12-24): `test/programs/adpcm_play` decodes clips
+  from flash into PSRAM; 200 000 nibbles decoded bit-exactly against the
+  Python model (the same hash on four runs), 133 to 136 instructions per
+  sample on the host side.  Decoder and DAC cannot run together (both use
+  the CRC register and count1), so a clip is decoded, then played by
+  `sddac2`.  Notes in `docs/notes/adpcm_board_notes.md`.
+
+## sddac
+
+An audio DAC as 8-bit PWM on one pin (5 states): a 256-clock period
+(234 kHz at 60 MHz), high for `sample` clocks, one sample popped from the
+FIFO per period, the idle level K0 when the FIFO runs dry.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_sddac.v` |
+| Machine | one shard |
+| Pins | PWM `uo_out[2]` |
+| Datapath | timer 2 as the period, count3 with its limit loaded from the popped sample as the high time, the FIFO in TX mode with the almost-empty interrupt |
+| Host | PRELOAD2 = 256 k - 1; push samples, refill on the interrupt; an RC on the pin at about 20 kHz. |
+
+**Verification**
+
+- RTL, `test_sddac`: the pin sampled every clock and cut into periods at
+  the state trace: every period 256 clocks, its high time the sample (a
+  16-step ramp, 0 and 255 included), one pop per period, the idle level
+  before the first sample and after an underrun, the interrupt per
+  underrun.
+- Gate level: see the current run's summary.  FPGA: not yet run (the PDM
+  version `sddac2` went to the board instead).
+
+## sddac2
+
+The DAC as a first-order sigma-delta modulator (5 states): the sample is
+added to an 8-bit accumulator every clock and the carry is the pin, a PDM
+stream at the clock rate (60 Mb/s) with no carrier line.  On the counter
+paths: the accumulator is the CRC register with acc8, the sample sits in
+count1.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_sddac2.v` |
+| Machine | one shard |
+| Pins | PDM `uo_out[2]` |
+| Datapath | the CRC register in counter mode with acc8 as the accumulator (input 22 = the carry), count1 loaded from comm as the addend, timer 2 as the sample period, the FIFO in TX mode with the almost-empty interrupt |
+| Host | CFG3 counter mode; PRELOAD2 = period - 1 (7500 for 8 kS/s, 1249 for 48 kS/s); push samples or stream them from PSRAM with the TX DMA into the SRAM FIFO; an RC on the pin. |
+
+**Verification**
+
+- RTL, `test_sddac2`: pin and state sampled every clock: over each period
+  the number of ones equals the sample (a 16-step ramp), one pop per
+  period, the idle level and the interrupt on underrun.  A spectral
+  check against the PWM version: in-band error -83.5 dB (PWM -40.4), the
+  234 kHz line -42.7 dB (PWM +0.3).
+- Gate level: skipped by design (the test reads the accumulator inside the
+  RTL).
+- FPGA, test board (2026-12-24): clips from flash at 8 and 48 kS/s (the
+  48 kS/s clip up-sampled x6), 0 underruns, measured on the pin through
+  the Arty's series resistor with a Saleae Logic Pro 16 at 50 MS/s: the
+  zero-order-hold images at 8 kS/s at -17 / -19 dBc as the sinc predicts,
+  at 48 kS/s -52 / -62 dBc, SINAD 34.6 dB, noise 50 to 55 dB below the
+  tone (simulation 56.0).  Plots in the verification blog.
+
+## sdadc
+
+A sigma-delta ADC from one input and one output pin (2 states) with an
+external RC integrator: every clock the FSM reads the comparator (the pin's
+own input threshold) and drives the feedback pin with its complement, so
+the loop holds the RC node at the threshold and the fraction of ones is
+Vin / Vdd.  count1 totals the ones; timer 2 marks the conversion window
+and the host differences two readings.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_sdadc.v` |
+| Machine | one shard |
+| Pins | comparator `ui_in[2]`, feedback `uo_out[1]` |
+| Datapath | count1 as a 32-bit free-running total of the ones, timer 2 as the window |
+| Host | PRELOAD2 = N - 1; on each interrupt read COUNT1 and subtract the previous reading: N - 1 is full scale, resolution about log2(N) bits (N = 1024: 58.6 kS/s at 10 bits). |
+
+**Verification**
+
+- RTL, `test_sdadc`: an RC integrator model (two equal resistors into one
+  capacitor, the comparator at Vdd / 2) at five input levels: every window
+  exactly N clocks, the counts against the model, a late read merging two
+  windows without losing a count.
+- Gate level: see the current run's summary.  FPGA: not yet run.
+
+## sdadc2
+
+The sigma-delta ADC with its window count delivered through the FIFO (6
+states): the ones are counted in the CRC register's counter and at every
+timer-2 tick the count's two bytes are exported into comm and pushed, so
+the RX DMA can move the samples into PSRAM.  Five clocks a window are not
+counted: full scale is N - 5.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_sdadc2.v` |
+| Machine | one shard |
+| Pins | comparator `ui_in[2]`, feedback `uo_out[1]` |
+| Datapath | the CRC register in counter mode as the count, exported a byte at a time into comm (the counter paths), the FIFO in RX mode with the almost-full interrupt, timer 2 as the window |
+| Host | CFG3 counter mode; PRELOAD2 = N - 1; read two bytes per window from the FIFO, low byte first, or let the RX DMA ring them into PSRAM. |
+
+**Verification**
+
+- RTL, `test_sdadc2`: the same RC model at five levels: window starts
+  exactly N clocks apart, the two bytes per window against the model, the
+  almost-full interrupt.
+- Gate level: skipped by design (the test reads the counter inside the
+  RTL).  FPGA: not yet run.
+
+## prbs_gen and prbs_chk
+
+A bit-error-rate tester as a pair (6 + 7 states): the generator sends a
+PRBS-7 stream (x^7 + x^6 + 1, period 127) at a bit clock set by PRELOAD
+with a lab BERT's "inject one error" button; the checker recovers the bit
+clock from the data edges, seeds its own LFSR from eight received bits,
+then runs free and compares every bit with its prediction, counting errors
+in the 32-bit counter and declaring loss of sync on too many in a window.
+The LFSR is the comm shifter with the feedback computed in a LUT2 and
+shifted in through cond_out, since the CRC unit's state cannot be read.
+No RTL change.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_prbs_gen.v`, `chromas/chroma_prbs_chk.v` |
+| Machine | one shard each; a fractured pair or alone |
+| Pins | gen: TX `uo_out[1]`; chk: RX `ui_in[2]`, SYNC `uo_out[2]`, ERR `uo_out[3]` |
+| Datapath | gen: comm as the LFSR, count1 as the bit clock, the sampler counting host-bit toggles into count2 as the injection request; chk: comm as the LFSR, count1 re-centred by the sampler on every RX edge, the prediction parked in a latched input, count3 as the window, count2 as the window's errors, the CRC register in counter mode as the error total |
+| Host | gen: PRELOAD = bit - 1, the seed in COMM, host bit 0 to run, flip host bit 1 to inject one error (the minimum bit is 2 clocks, 30 Mb/s); chk: PRELOAD, the window in LIMIT3 and its error threshold in COMPARE, read the error total in the CRC register. |
+
+**Verification**
+
+- RTL, `test_prbs`: the generator alone against the PRBS-7 reference (a
+  full period, the period itself, the bit timing, three injected errors);
+  the checker alone against a Python source (lock, zero errors over 1000
+  bits, the exact count of five sparse errors, an inserted and a dropped
+  bit each re-synchronising, a burst declaring loss of sync); the two
+  fractured together with injected errors counted one for one.
+- Gate level: see the current run's summary.  FPGA: not yet run.
+
+## mfm_flux
+
+A Greaseweazle-style raw flux recorder (5 states) for a floppy drive's
+READ DATA line: one byte per flux transition, the time since the previous
+one in units of two clocks, pushed into the RX FIFO (or on to PSRAM by the
+RX DMA), with marker bytes at INDEX's edges.  No RTL change.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_mfm_flux.v` |
+| Machine | one shard |
+| Pins | READ DATA `ui_in[2]`, INDEX `ui_in[3]` |
+| Datapath | count1 as a two-clock tick, the CRC register in counter mode counting ticks and saturating at 255 through CRC_EXPECTED, the sampler's pending flag on each flux, the count exported into comm and pushed, count3 as a one-bit INDEX flag, constants for the markers |
+| Host | PRELOAD 1, CRC_EXPECTED 255, LIMIT3 1, K0 0, K1 1; the FIFO in RX mode, the SRAM FIFO and the RX DMA for a whole revolution. |
+
+**Verification**
+
+- RTL, `test_mfm_flux`: a generated HD sector's flux: every interval byte
+  bit-exact (floor(T / 2) - 1), the INDEX markers, the saturation on a
+  long gap.
+- RTL, `test_mfm_loop`: `mfm_play` in shard 1 drives WRITE DATA, mirrored
+  into READ DATA, into this chroma in shard 0: the stream comes back with
+  its timing; part 2 plays a real capture.
+- RTL, `test_mfm_real`: slices of real disks captured with a KryoFlux
+  and in SCP format (an HD PC 1.44 MB disk from the index to sector 2, a
+  DD Atari ST disk to sector 1) replayed into the pin, the bytes against
+  the capture's intervals.  The captures are not in the repository (they
+  are disk images); the test skips itself when they are absent.
+- Gate level: skipped by design (the tests read internal signals).
+- FPGA: not yet run; no drive is wired to the test board.
+
+## mfm_play
+
+The write side of the floppy pair and the loopback source for the capture
+chroma (10 states): interval bytes popped from the TX FIFO (the SRAM FIFO
+fed by the TX DMA, or the host), WRITE DATA pulsed once per byte at 2 x
+byte + 2 clocks after the previous pulse, WRITE GATE held for the stream
+and dropped when the FIFO runs dry.  A capture plays back to within one
+clock of the original.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_mfm_play.v` |
+| Machine | one shard |
+| Pins | WRITE DATA pull-low `uo_out[1]`, WRITE GATE pull-low `uo_out[2]`, INDEX `ui_in[3]` |
+| Datapath | timer 2 as a two-clock tick restarted at each pulse, count1 as the next interval loaded from comm and counted down, count2 as the pulse width against COMPARE, the FIFO read one byte ahead, the sampler on INDEX's falling edge to start a track write |
+| Host | COMPARE 16 (an 18-clock pulse); push the bytes (markers stripped), toggle host bit 0; host bit 1 starts at once instead of at INDEX. |
+
+**Verification**
+
+- RTL, `test_mfm_loop`: see `mfm_flux`: the loopback through the pins of
+  a generated sector and of a real capture, the gate dropping at the end
+  and on an underrun with the interrupt.
+- Gate level: skipped by design.  FPGA: not yet run; no drive is wired.
+
+## mfm_dec
+
+An MFM decoder in hardware (16 states) for HD disks: the A1 sync marks
+found from the flux intervals (the L M L sequence that legal MFM has
+nowhere else), the data bits separated from the clock bits by a phase the
+FSM carries in its state, every byte pushed into the RX FIFO, the CRC-16
+(CCITT, preset 0xFFFF at the first A1) in the CRC unit so `crc_ok` is 1
+right after a good ID or data field.  The host reads the track as a byte
+stream.  DD disks need a wider count2 (the RTL wish) and go through
+`mfm_flux` with a software decode.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_mfm_dec.v` |
+| Machine | one shard |
+| Pins | READ DATA `ui_in[2]` |
+| Datapath | count2 against COMPARE and count1 counting down from PRELOAD as the two interval thresholds, reset at every flux by the sampler; comm MSB first through the shifter with a CRC update per bit, count3 as the bit count with its limit reloaded per byte, constants for the six data bits of the A1 passed before the lock |
+| Host | COMPARE 150 and PRELOAD 210 at 60 MHz for HD; CRC_POLY 0x1021; re-arm the hunter for the next field through the debugger (load state H0), as an FDC's READ ID / READ DATA do. |
+
+**Verification**
+
+- RTL, `test_mfm_dec`: generated HD tracks: the A1 hunt, the data bits,
+  the bytes against the track image, `crc_ok` after every ID and data
+  field, the re-arm between fields; part 3 decodes a real HD capture.
+- Gate level: skipped by design.  FPGA: not yet run; no drive is wired.
+
 ## Unit-test chromas
 
 These exist to exercise one hardware feature each.  They drive no
@@ -842,6 +1215,7 @@ protocol and most drive no pins.
 | `counter` | The CRC register as a 32-bit up / down counter with compare. | `test_counter` |
 | `count3` | count2's command encoding and count3 with a limit taken from the data. | `test_count3` |
 | `spw_fct_stub` | Stands in for a SpaceWire receiver: sets the semaphore a given number of times. | `test_spw_tx_fractured` |
+| `cnt_paths` | The 2026-12-23 counter paths: count1 loaded from comm (two bytes make 16 bits), the count added to and subtracted by count1, the count exported a byte at a time into comm and the FIFO, the step ROM read at count2, the 8-bit accumulator with its carry. | `test_cnt_paths` |
 
 Tests of the machine itself, not tied to a chroma:
 

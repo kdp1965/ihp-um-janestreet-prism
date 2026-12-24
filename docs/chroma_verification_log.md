@@ -756,3 +756,57 @@ Open:
     (the objects do not depend on the flags).  Lesson for the chroma: an
     SE0 the state machine timed itself (two bit times from count1) would
     not have depended on the CPU's instruction timing.
+## PS/2 host (chroma_ps2_host, chroma_ps2_host_deb) on the test board's J_PS2
+
+### 2026-12-22
+
+An optical PS/2 mouse on J_PS2, firmware `test/programs/ps2` (GPIO line
+test, reset / F2 / F4, packet decode), `prism_arty_h60.bit`.  Jumpers that
+had to be fitted: JP_VPU (pull-ups), JP_OD_A and JP_OD_B (the open-drain
+buffers; without them every command ended in the timer-2 error), the mouse
+on USB 5 V (on the boost converter it re-ran its BAT AA 00 every 1.2 s).
+Host side works: `ff: fa aa 00`, `f2: fa 00`, `f4: fa`, movement decoded.
+About one receive frame in four wrong: the corrupted bytes were the right
+byte with one extra 1 inserted exactly at a DATA 1 to 0 transition, so
+DATA-to-CLK crosstalk (4.7 k pull-ups, 10 k series read-back) makes a false
+CLK falling edge, and the 16-state chroma has no CLK debounce.
+`chroma_ps2_host_deb` (24 states, each CLK edge confirmed 2 us later with
+CLK still low) in the same session: 30 s, 39 bytes, 11 packets, 0 errors,
+against 34 bytes and 8 errors for `ps2_host`.
+
+### 2026-12-24
+
+1 nF from the CLK input (ui_in[2]) to ground on the board, the original
+16-state `ps2_host`, `prism_arty_cnt60.bit`: commands as before, then 40 s
+of movement: 3185 bytes, 1059 packets, 0 errors.  The crosstalk was the
+board's; either fix is enough.
+
+## UART pair (chroma_uart_tx + chroma_uart_rx) against a USB-to-serial adapter
+
+### 2026-12-24
+
+Fractured: `uart_tx` in shard 0 (FIFO A), `uart_rx` in shard 1 (FIFO B),
+firmware `test/programs/uart` (banner, then every byte echoed as byte + 1
+so a loopback in the wiring cannot pass for the chip's answer), host side
+`uart_peer.py`.  An FTDI adapter cross-connected to the uo_out / ui_in
+pass-through sockets: adapter RXD on uo1 (TXD), adapter TXD on ui0 (RXD).
+Two wiring detours first: J_UART is TinyQV's own UART (uo0 / ui7), and the
+adapter's wires were swapped (then every `ui_in` bit reads 0, the row
+pull-down, because the adapter's input sits on ui0).
+
+| baud | clocks per bit | trials | bytes each way | errors |
+|---|---|---|---|---|
+| 115200 | 521 | single byte, 15-byte text, 256 values paced and burst, 1000-byte burst, 2000 bytes paced 1 ms | 3528 | 0 |
+| 921600 | 65 | single, text, 256 paced, 16-byte burst, 256 and 2000 paced 0.3 ms | 2328 | 0 |
+| 2000000 | 30 | same | 2328 | 0 |
+| 3000000 | 20 | same | 2328 | 0 |
+
+Above 115200 a long burst overflows the 16-deep FIFO because the TinyQV
+loop (7.5 MIPS) takes longer than a byte time to pop, print and push, so
+the fast trials pace the bytes; the chromas themselves kept every byte.
+
+Trap found on the way: `board_test.py` opens the Arty's UART first, which
+resets the chip, so the PREVIOUS flash image runs and answers for the 1.5 s
+before the new one is programmed; a host script that starts talking on the
+banner was testing the old build.  Run the trials after the flash with a
+plain reset (`uart_peer.py` opens the UART itself).

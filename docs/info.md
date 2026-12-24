@@ -83,7 +83,7 @@ the tests are in `test/user_peripherals/prism/regs.py`.
 | Outputs | 21 per shard, a separate set for the resting state and for each of the two branches |
 | Conditional outputs | two per shard, each a 2-input LUT of the current inputs |
 | Fracture | one 32-state machine, or two independent 16-state shards |
-| Per shard | 24/32-bit count1 (counter or wide shifter), 8-bit count2 with compare, 8-bit count3 with a limit from the data, 8-bit comm shifter, 4 constants, constant table, 16-byte FIFO, 2 KB SRAM FIFO, CRC / counter unit, bit-stuff unit, Manchester recoverer, edge sampler, 4 edge-capture flops, timer 2, interrupt |
+| Per shard | 24/32-bit count1 (counter or wide shifter), 8-bit count2 with compare, 8-bit count3 with a limit from the data, 8-bit comm shifter, 4 constants, constant table, 16-byte FIFO, 2 KB SRAM FIFO, CRC / counter unit, bit-stuff unit, bit recoverer (Manchester or NRZI), NRZI transmitter, edge sampler, 4 edge-capture flops, timer 2, interrupt |
 | Debug | halt, single step, two breakpoints per shard with entry / if / else-if / exit conditions, live and registered readback |
 | Trace | 1024 entries per SRAM (2048 with both), entry = state, decision inputs, outcome |
 | DMA | RX: a FIFO into a ring of 2 KB slots in PSRAM B; TX: a slot into FIFO B, single copies or a ring; TinyQV interrupts 10 and 11 |
@@ -944,7 +944,7 @@ the far end:
 | gpio24 | 24-bit GPIO expander: 74165 in, 74595 out |
 | spislave | SPI slave with a CRC-8 trailer |
 | spi_master | SPI master, single or quad lane |
-| uart_tx | 8N1 transmitter from the TX FIFO, CRC-8 on request |
+| uart_tx | 8N1 transmitter from the TX FIFO, CRC-8 on request (with uart_rx on the test board: echo through a USB-serial adapter, 115200 to 3 Mbaud, no errors) |
 | i2c_master | I2C controller through external open-drain buffers |
 | i2c_slave | I2C target on the edge-clocked sampler |
 | onewire | 1-Wire master |
@@ -957,12 +957,12 @@ the far end:
 | usb_ls_host | the same packet engine for a low-speed device (1.5 Mb/s, 40 clocks a bit): PRELOAD2[31] swaps the line-code units' polarity and slows the recoverer by four; the chroma reads D- for the J after an EOP |
 | eth_tx | 10BASE-T transmitter from the SRAM FIFO, CRC-32 FCS, link pulses on timer 2 |
 | eth_rx | 10BASE-T receiver on the Manchester recoverer, FCS checked by crc_ok |
-| uart_rx | 8N1 receiver on the periodic bit clock, re-phased mid-bit by the sampler; CRC-8 over the data |
+| uart_rx | 8N1 receiver on the periodic bit clock, re-phased mid-bit by the sampler; CRC-8 over the data (test board: every byte from the adapter received, 115200 to 3 Mbaud, 20 clocks a bit) |
 | can_rx, can_tx | CAN 2.0A node when fractured: the receiver (ACK, CRC-15, the bit clock re-phased to sample at 75 %) and the transmitter (arbitration, the stuff unit, the ACK check) |
 | hdlc_rx, hdlc_tx | synchronous HDLC: flags, zero insertion / deletion counted in count2, CRC-16 / X.25 |
 | jtag_master | JTAG controller: TAP walks and IR / DR scans from FIFO B, TDO back into FIFO A |
 | swd_host | ARM SWD host: requests, turnarounds, the ACK, reads and writes |
-| ps2_host, ps2_host_deb | PS/2 port: receives a keyboard's or mouse's bytes and sends it commands; the 24-state ps2_host_deb qualifies every CLK edge against count2 (still low COMPARE clocks later) and rode out the test board's DATA-to-CLK crosstalk with a mouse, where ps2_host lost a byte in four |
+| ps2_host, ps2_host_deb | PS/2 port: receives a keyboard's or mouse's bytes and sends it commands; the 24-state ps2_host_deb qualifies every CLK edge against count2 (still low COMPARE clocks later) and rode out the test board's DATA-to-CLK crosstalk with a mouse, where ps2_host lost a byte in four; with 1 nF on the CLK input ps2_host itself ran 1059 mouse packets with no error |
 | spw_tx, spw_rx | SpaceWire link, the passive end: Data-Strobe on the sampler, NULLs, FCT credit over the semaphore, the errors and the restart, the link started by the chromas themselves |
 | vga_px, vga_ln | 160 x 120 RGB222 frame buffer at 640 x 480 timing on the Tiny VGA PMOD, the lines fetched from the PSRAM by the TX DMA and replayed from the SRAM FIFO |
 | fifo_loop, edge, const_tab, counter, count3 | unit tests of the two-FIFO mode, the edge capture, the constant table, the counter mode and count3 |
