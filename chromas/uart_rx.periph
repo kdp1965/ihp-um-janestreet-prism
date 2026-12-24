@@ -1,0 +1,19 @@
+# UART receiver, 8N1, on ui_in[0] (idle high): the bit clock is re-centred
+# by the sampler on every falling edge of the pin.
+#
+#   reg sN.fifostat       [21:8] is the number of bytes waiting
+#   reg sN.fifo           take one
+#   reg sN.crc            CRC-8 over the data bits received
+#   reg sN.preload <n>    bit period - 1, in clocks
+#
+# Start it with:  periph start uart_rx [a|b]
+
+desc     = UART receiver 8N1, 115200 baud, ui_in[0]
+chroma   = uart_rx
+fifostat = 0            # flush the FIFO
+cfg2     = 0xf0         # input 17 = the sampler's pending flag
+cfg3     = 0x08411000   # sampler: on, input 0, falling edge, presets count1 to PRELOAD / 2
+const    = 0
+crcpoly  = 0x07
+crc      = 0
+preload  = 520          # 60 MHz / 115200 = 521 clocks a bit

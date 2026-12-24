@@ -77,8 +77,18 @@ fpga:
 start:
 	$(PYTHON) start_demo.py
 
-# resume: no soft reset, so what is loaded on the demo board stays
+# The NuttX console through the demo board (the VGA blanking line while the
+# display runs, the UART otherwise), serving FS_ROOT to prismtui's ls, cat
+# and load.  Ctrl-] leaves.
+FS_ROOT    ?= ../../chromas
 console:
+	@test -n "$(TT_PORT)" || { echo "no /dev/cu.usbmodem* port: is the demo board plugged in? (or TT_PORT=...)"; exit 1; }
+	$(PYTHON) ../../tools/prism_console.py --demoboard --port $(TT_PORT) --mpremote $(MPREMOTE) --fs-root $(FS_ROOT)
+
+# The demo board's MicroPython prompt with the console script loaded:
+# vc.term() there is the console without the file server.
+# resume: no soft reset, so what is loaded on the demo board stays
+repl:
 	@test -n "$(TT_PORT)" || { echo "no /dev/cu.usbmodem* port: is the demo board plugged in? (or TT_PORT=...)"; exit 1; }
 	@# A vc.term() left running takes Ctrl-C for NuttX and mpremote cannot get in: Ctrl-] ends it
 	@printf '\035' > $(TT_PORT); sleep 1
@@ -89,4 +99,4 @@ console:
 clean:
 	rm -rf build .Xil sources.f vivado*.jou vivado*.log
 
-.PHONY: fpga start console lint synth bit prog remote-prog remote-sync remote-synth remote-bit remote-log remote-reports clean
+.PHONY: repl fpga start console lint synth bit prog remote-prog remote-sync remote-synth remote-bit remote-log remote-reports clean
