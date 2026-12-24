@@ -2,100 +2,61 @@
 
 # PRISM: a protocol engine you program with a state machine
 
-**PRISM is a small piece of hardware that becomes whatever serial protocol
+**PRISM is a small piece of hardware that becomes whatever protocol
 you load into it.**  You write the protocol as an ordinary Verilog state
 machine, a compiler turns it into a table, and the chip runs that table at
 one state transition per clock.  A RISC-V core on the same chip loads the
-table and handles the data.  The same silicon has been a UART, an SPI
-master, an I2C slave, a CAN node, a 10BASE-T Ethernet port, a USB low-speed
-device, a SpaceWire link and a VGA display, among others, without changing
-a gate.
+table's bitstream and handles the data.  The same silicon has been a UART, an SPI
+master, an I2C slave, a CAN node, a 10BASE-T Ethernet port, a USB device
+and a USB host, a SpaceWire link, a floppy-disk decoder and a VGA display,
+among others, without changing a gate.
 
 This repository is the chip: PRISM and its host processor TinyQV on one
 8x4 Tiny Tapeout tile in IHP SG13CMOS5L, entered in the Jane Street
 protocol-emulator ASIC competition as `tt_um_pettit_js_prism`.
 
-![From a Verilog state machine to a protocol running on the chip](docs/diagrams/d1_flow.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/d1_flow_dark.png">
+  <img alt="From a Verilog state machine to a protocol running on the chip" src="docs/diagrams/d1_flow.png">
+</picture>
 
 PRISM stands for **Programmable Reconfigurable Indexed State Machine**.  A
 loaded protocol is called a **chroma**, and each of PRISM's two halves is a
 **shard**.
 
-## Chromas at a glance
+## Reading guide
 
-Every chroma in `chromas/`: the protocol, the source file's name, its state
-count, how it occupies the machine
-("one shard" fits beside another chroma with PRISM fractured; "unfractured"
-takes shard 0 with both FIFOs; a pair is two chromas that run together, one
-per shard) and how far it has been verified.  Every chroma passes its RTL
-test and, where the test does not probe internal signals, the same test at
-gate level; "FPGA" means it has also run on the Arty A7 build against real
-hardware.  49 chromas (7 of them unit tests of the datapath), 13 verified on
-the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
-[docs/chroma_verification_log.md](docs/chroma_verification_log.md).
-
-| Protocol | Chroma | States | Machine | Verified |
-| --- | --- | ---: | --- | --- |
-| UART transmitter, 8N1 with CRC-8 | `uart_tx` | 10 | one shard | simulation |
-| UART receiver, 8N1 with CRC-8 | `uart_rx` | 5 | one shard | simulation |
-| SPI slave with CRC-8 | `spislave` | 7 | one shard | simulation |
-| SPI / QSPI master, single or quad lane | `spi_master` | 16 | unfractured | simulation |
-| I2C master | `i2c_master` | 25 | unfractured | simulation |
-| I2C slave | `i2c_slave` | 13 | unfractured | simulation |
-| 1-Wire master | `onewire` | 16 | unfractured | simulation |
-| WS2812 LED driver | `ws2812` | 8 | one shard | simulation |
-| Quadrature encoder | `encoder` | 5 | one shard | FPGA: EC11 rotary encoder on the test board, count-exact over eight revolutions |
-| 24-bit GPIO expander (74165 / 74595) | `gpio24` | 7 | one shard | simulation |
-| Logic analyser / waveform generator | `pio` | 5 | unfractured | simulation |
-| USB low-speed device | `usb_ls` | 32 | unfractured | FPGA: enumerated by a Mac, nsh console over vendor requests |
-| USB full-speed device | `usb_fs` | 32 | unfractured | FPGA: enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM |
-| USB full-speed host | `usb_fs_host` | 24 | unfractured | FPGA: FTDI cable loopback, thumb drive boot sector, keyboard + mouse dongle under NuttX |
-| USB low-speed host | `usb_ls_host` | 24 | unfractured | FPGA: a low-speed keyboard enumerated and polled, key reports decoded |
-| 10BASE-T Ethernet transmitter | `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet under NuttX |
-| 10BASE-T Ethernet receiver | `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
-| CAN 2.0A transmitter | `can_tx` | 13 | one shard; pair with can_rx | simulation |
-| CAN 2.0A receiver | `can_rx` | 12 | one shard; pair with can_tx | simulation |
-| HDLC / SDLC transmitter | `hdlc_tx` | 11 | one shard | simulation |
-| HDLC / SDLC receiver | `hdlc_rx` | 10 | one shard | simulation |
-| LIN 2.x slave | `lin_slave` | 31 | unfractured | simulation |
-| MIL-STD-1553B remote terminal, receiver | `m1553_rx` | 13 | fractured pair with m1553_tx | simulation |
-| MIL-STD-1553B remote terminal, transmitter | `m1553_tx` | 13 | fractured pair with m1553_rx | simulation |
-| JTAG master | `jtag_master` | 14 | unfractured | simulation |
-| ARM SWD host | `swd_host` | 20 | unfractured | simulation |
-| PS/2 host | `ps2_host` | 16 | one shard | FPGA: mouse on the test board; loses a frame in four to CLK crosstalk, see ps2_host_deb |
-| PS/2 host, debounced CLK | `ps2_host_deb` | 24 | unfractured | FPGA: mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 |
-| SpaceWire transmitter | `spw_tx` | 15 | one shard; link with spw_rx | simulation |
-| SpaceWire receiver | `spw_rx` | 15 | one shard; link with spw_tx | simulation |
-| VGA frame buffer, pixels | `vga_px` | 6 | one shard; always with vga_ln | FPGA: 160 x 120 on a monitor from the Tiny VGA Pmod, checked by a second board |
-| VGA frame buffer, lines | `vga_ln` | 5 | one shard; always with vga_px | FPGA: as vga_px |
-| IMA ADPCM decoder | `adpcm` | 30 | unfractured | FPGA: decodes clips from flash bit-exactly against the Python model |
-| Sigma-delta DAC (PWM output) | `sddac` | 5 | one shard | simulation |
-| Sigma-delta DAC, PDM at 60 Mb/s | `sddac2` | 5 | one shard | FPGA: PDM at 60 Mb/s into the audio Pmod, spectra measured with a Saleae |
-| Sigma-delta ADC, RC integrator | `sdadc` | 2 | one shard | simulation |
-| Sigma-delta ADC, RC integrator, counted window | `sdadc2` | 6 | one shard | simulation |
-| PRBS-7 generator (BERT) | `prbs_gen` | 6 | one shard; pair with prbs_chk | simulation |
-| PRBS-7 error detector (BERT) | `prbs_chk` | 7 | one shard; pair with prbs_gen | simulation |
-| Floppy MFM flux capture | `mfm_flux` | 5 | one shard | simulation, on real KryoFlux / SCP flux captures |
-| Floppy MFM flux playback | `mfm_play` | 10 | one shard | simulation, on real flux captures |
-| Floppy MFM decoder, HD | `mfm_dec` | 16 | one shard | simulation, on real flux captures |
-| Unit test: FIFO loop | `fifo_loop` | 3 | unit test | simulation |
-| Unit test: edge sampler | `edge` | 3 | unit test | simulation |
-| Unit test: constant table | `const_tab` | 14 | unit test | simulation |
-| Unit test: counter mode | `counter` | 7 | unit test | simulation |
-| Unit test: count3 | `count3` | 9 | unit test | simulation |
-| Unit test: counter paths | `cnt_paths` | 24 | unit test | simulation |
-| Unit test: SpaceWire FCT stub | `spw_fct_stub` | 3 | unit test | simulation |
+- **Ten minutes.**  [Why it exists](#why-it-exists), [What is on the
+  chip](#what-is-on-the-chip), [The protocols the competition asked
+  for](#the-protocols-the-competition-asked-for), [Protocols the chip was
+  not designed for](#protocols-the-chip-was-not-designed-for) and the [library
+  table](#the-chroma-library): what PRISM is, what it has run, and what
+  that proves about reprogramming it.
+- **An hour.**  Add [How PRISM runs a state
+  machine](#how-prism-runs-a-state-machine), [Architecture](#architecture),
+  [Using PRISM](#using-prism) with the UART receiver walked through, then
+  [Verification](#verification) and [Techniques and flows
+  introduced](#techniques-and-flows-introduced).
+- **Everything.**  [docs/info.md](docs/info.md) is the datasheet,
+  [docs/chromas.md](docs/chromas.md) describes each chroma,
+  [docs/chroma_verification_log.md](docs/chroma_verification_log.md) is the
+  board record, [docs/prism_interface.md](docs/prism_interface.md) the
+  design record and [docs/hardening.md](docs/hardening.md) the layout; see
+  [Further documentation](#further-documentation).
 
 ## Contents
 
-- [Chromas at a glance](#chromas-at-a-glance)
 - [Why it exists](#why-it-exists)
 - [What is on the chip](#what-is-on-the-chip)
+- [The protocols the competition asked for](#the-protocols-the-competition-asked-for)
+- [Protocols the chip was not designed for](#protocols-the-chip-was-not-designed-for)
 - [How PRISM runs a state machine](#how-prism-runs-a-state-machine)
 - [Architecture](#architecture)
-- [Using PRISM](#using-prism): write, compile, load, run
-- [The chroma library](#the-chroma-library)
+- [Using PRISM](#using-prism): write, compile, load, run, debug
+- [The chroma library](#the-chroma-library): every chroma and how far it was verified
 - [Verification](#verification)
+- [Techniques and flows introduced](#techniques-and-flows-introduced)
+- [What PRISM cannot do](#what-prism-cannot-do)
 - [Pins and memory map](#pins-and-memory-map)
 - [Repository layout](#repository-layout)
 - [Further documentation](#further-documentation)
@@ -119,24 +80,116 @@ and answers an interrupt per byte or per frame.
 
 ## What is on the chip
 
-![What is on the chip](docs/diagrams/d2_chip.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/d2_chip_dark.png">
+  <img alt="What is on the chip" src="docs/diagrams/d2_chip.png">
+</picture>
 
 | Block | What it is |
 | --- | --- |
 | **PRISM core** | 32 states. Each state is one 128-bit word that says which inputs to look at, what to decide, where to go, and what to drive. |
 | **Two shards** | The 32 states can run as one machine, or split ("fractured") into two independent 16-state machines, for example a transmitter and a receiver. |
-| **A datapath per shard** | Counters, an 8-bit shifter, a 16-byte FIFO, a 2 KB SRAM FIFO, a CRC unit, a bit-stuffing unit, a Manchester decoder, an edge sampler and a second timer. |
-| **CFGMEM** | Eight latch-array memories that hold the state table. The CPU loads them. |
+| **A datapath per shard** | Counters, an 8-bit shifter, a 16-byte FIFO, a 2 KB SRAM FIFO, a CRC unit, a bit-stuffing unit, a bit recoverer for Manchester or NRZI lines, an edge sampler and a second timer. |
+| **CFGMEM** | Eight banks of latches, placed among the logic as standard cells, that hold the state table. The CPU loads them. |
 | **DMA** | Two engines beside the CPU that move whole frames between the FIFOs and the PSRAM with no software per byte. |
 | **Debugger and tracer** | Halt, single step and breakpoints per shard; a tracer that records every clock's state and decision into the SRAMs. |
 | **TinyQV** | [Michael Bell's](https://github.com/MichaelBell/tinyQV) RV32EC core, running from QSPI flash with data in QSPI PSRAM. It is PRISM's host. |
+
+## The protocols the competition asked for
+
+The brief named three baseline protocols, UART, SPI and I2C, and two
+stretch goals, low-speed USB and 10 Mbit Ethernet.  All five run on
+PRISM, and the stretch goals have run against real equipment.
+
+| Asked for | On PRISM | Verified |
+| --- | --- | --- |
+| UART | `uart_tx`, `uart_rx`: 8N1 with a CRC-8 trailer, one shard each, so a full duplex port fits in one PRISM | simulation, both directions and a loopback; FPGA: echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors |
+| SPI | `spislave`; `spi_master` in single or quad lane, with a read count and a dummy byte | simulation |
+| I2C | `i2c_master` with repeated start and byte reads; `i2c_slave` on the edge sampler | simulation |
+| USB low speed | `usb_ls`, a 1.5 Mb/s device: tokens, DATA, ACK / NAK, CRC-16 | FPGA: enumerated by a Mac, a shell served over vendor requests |
+| 10 Mbit Ethernet | `eth_tx` and `eth_rx` together, one shard each: 10BASE-T with link pulses, Manchester both ways, frames of 1.5 KB through the SRAM FIFOs and the DMA | FPGA: frames on a LAN switch, DHCP, ping and telnet under NuttX |
+
+Beyond the letter of the brief, the USB work went on to a full-speed
+device at 12 Mb/s and to USB hosts at both speeds, which have enumerated a
+thumb drive and a keyboard-and-mouse dongle from the board.  The rest of
+the library is the subject of the next section.
+
+## Protocols the chip was not designed for
+
+The question the competition asks first is whether the chip can be
+reprogrammed for protocols it was not designed for.  PRISM's answer is in
+its own history.  The datapath was shaped around the first chromas written
+for it, on day one: a UART transmitter, an SPI slave, a WS2812 LED driver,
+a quadrature encoder and a shift-register GPIO expander.  Everything else,
+the rest of the brief included, was added by writing a chroma, and each new
+chroma either ran on the hardware as it stood or asked for one more
+datapath feature, which then stayed and served the protocols after it.
+
+The library holds 49 chromas.  Seven are unit tests of the hardware; the
+other 42 implement 29 protocols and functions, because a port's transmitter
+and receiver, the two halves of the VGA display or the three floppy-disk
+chromas are separate files that work together.  Of those 29, five shaped
+the datapath on day one, 16 asked for a datapath feature, and eight needed
+nothing at all: they were written, compiled and tested against the RTL
+exactly as it was.  Three more are split: the UART receiver, the SpaceWire
+transmitter and the first sigma-delta converters needed nothing, while the
+UART transmitter was a day-one chroma, the SpaceWire receiver asked for a
+sampler clock mode and the second sigma-delta versions use the counter
+paths.  The table below lists all eleven.
+The hardware stopped evolving for its protocols on 2026-10-01, with two
+late additions in December (an NRZI mode of the bit recoverer for USB full
+speed, and the counter paths for arithmetic chromas), and every chroma in
+the library runs on the netlist of the final layout at gate level.
+
+**Chromas that needed no change to the RTL**, eight whole protocols and
+the three halves.  "Leans on" names the datapath units they use.
+
+| Protocol (chromas) | States | Leans on |
+| --- | ---: | --- |
+| JTAG master (`jtag_master`) | 14 | count1 as the TCK half period, comm, count3 against a bit limit from the host |
+| ARM Serial Wire Debug host (`swd_host`) | 20 | count1, comm, count3 counting bits, the ACK branch in the state machine |
+| PS/2 keyboard and mouse host (`ps2_host`, `ps2_host_deb`) | 16, 24 | the edge sampler on CLK, comm, count1 as hold time and time-out, timer 2, constants; the second version qualifies CLK edges against DATA crosstalk found with a real mouse (both run clean on the board: the first with 1 nF on CLK, the second as it is) exposed crosstalk |
+| HDLC / SDLC (`hdlc_tx`, `hdlc_rx`) | 11, 10 | count1 as a half-bit clock, comm, count2 counting ones, CRC-16, count3 counting bytes; the stuff bit is sent and dropped by the state machine |
+| PRBS bit-error-rate tester (`prbs_gen`, `prbs_chk`) | 6, 7 | comm as the LFSR, the CRC register as the error counter, the edge sampler for lock |
+| MIL-STD-1553B remote terminal (`m1553_rx`, `m1553_tx`) | 13, 13 | Manchester decoded in the state machine (the recoverer's timing does not fit 1553), count2 and count3, timer 2 |
+| Floppy disk flux capture, playback and MFM decoder (`mfm_flux`, `mfm_play`, `mfm_dec`) | 5, 10, 16 | the edge sampler on READ DATA, count1 as the interval clock, the FIFO as the flux stream, CRC-16 |
+| LIN 2.x slave (`lin_slave`) | 31 | the sampler, count3 as the break length, the checksum in the counter path |
+| UART receiver (`uart_rx`; the transmitter was a day-one chroma) | 5 | the edge sampler re-centring the bit clock on each falling edge, comm, CRC-8 |
+| SpaceWire transmitter (`spw_tx`; the receiver asked for the sampler's Data-Strobe clock) | 15 | count1, comm, the CRC unit as a parity accumulator, count2 as the credit, constants |
+| Sigma-delta DAC and ADC, first versions (`sddac`, `sdadc`) | 5, 2 | count1 and the CRC register in counter mode as the integrator and the window |
+
+The 1553, floppy and LIN rows were written on the counter-paths RTL of
+the same week and asked nothing of it; all of these compile against the
+one hardware description and run on the netlist of the final layout.
+
+**Features one protocol asked for and others then used.**  This is the
+other half of the argument: the datapath additions were not
+protocol-specific.  Each was shaped as a small, general unit, and the
+chromas written afterwards picked it up.
+
+| Feature | Asked for by | Then used by |
+| --- | --- | --- |
+| Timer 2, a second independent timer | 10BASE-T link pulses | 1-Wire, PS/2, USB host, 1553, LIN, the sigma-delta chromas |
+| Edge sampler: act on a pin edge without a state transition | I2C master | UART receive, PS/2, CAN receive, SpaceWire receive, LIN, MFM, PRBS |
+| Constant table: fixed bytes a protocol needs | I2C master (the read address) | SPI master dummy byte, PS/2 commands, SpaceWire control characters, CAN, USB, Ethernet preamble |
+| CRC register as a 32-bit up/down counter with compare | long counts on the earlier 5x4 tile (ported) | VGA line counting, the PRBS error counter, sigma-delta, ADPCM, LIN |
+| count3: a counter whose limit the protocol supplies | CAN data length | HDLC receive, JTAG, SWD, 1553 |
+| SRAM FIFO with replay | Ethernet frames | VGA lines shown four times from one fetch |
+| Bit recoverer | Manchester for 10BASE-T receive | one mode bit later made it the NRZI decoder of USB full and low speed |
+| Counter paths: signed add, export, count1 from comm, step ROM, 8-bit accumulate | the ADPCM decoder | LIN checksum, MFM playback intervals, the PDM sigma-delta DAC |
+
+What the chip cannot be reprogrammed for is set out in [What PRISM cannot
+do](#what-prism-cannot-do).
 
 ## How PRISM runs a state machine
 
 Each state's 128-bit word (a State Execution Word, or **STEW**) describes
 an `if / else if / else`:
 
-![A state execution word: the conditions, the next states, the outputs](docs/diagrams/d3_stew.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/d3_stew_dark.png">
+  <img alt="A state execution word: the conditions, the next states, the outputs" src="docs/diagrams/d3_stew.png">
+</picture>
 
 - Six selectors each pick one of the shard's 32 inputs.
 - Two 3-input lookup tables turn them into two decisions: the `if` and the
@@ -170,7 +223,10 @@ one shard transmits or times, the other receives or counts.
 
 ### The datapath of one shard
 
-![The datapath of one shard](docs/diagrams/d4_datapath.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/d4_datapath_dark.png">
+  <img alt="The datapath of one shard" src="docs/diagrams/d4_datapath.png">
+</picture>
 
 | Unit | What a chroma uses it for |
 | --- | --- |
@@ -181,13 +237,17 @@ one shard transmits or times, the other receives or counts.
 | **Constants** | Fixed bytes a protocol needs: a preamble, a sync byte, an address to match. |
 | **CRC unit** | CRC-8, 16 or 32 with a programmable polynomial, or a 32-bit up/down counter with a compare. |
 | **Bit-stuff unit** | Inserts or removes stuff bits in hardware (CAN). |
-| **Manchester recoverer** | Recovers bits from a Manchester line (10BASE-T receive). |
+| **Bit recoverer** | Recovers bits and a bit clock from a self-clocked line: Manchester (10BASE-T receive) or NRZI (USB full and low speed, with the bit-unstuffing and SE0 detection USB needs). |
+| **NRZI transmitter** | Sends the shifter's bits NRZI-encoded with stuffing on timer 2's bit clock (USB), and drives SE0. |
 | **Edge sampler** | Acts on an edge of an input pin with no state transition: shift a bit, count, or re-phase the bit clock. This is what lets a receiver follow someone else's clock. |
 | **Timer 2** | A second, independent timer: a time-out, a link pulse interval, a porch. |
 
 ### FIFOs, SRAM and DMA
 
-![FIFOs, SRAM and DMA](docs/diagrams/d5_fifo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/d5_fifo_dark.png">
+  <img alt="FIFOs, SRAM and DMA" src="docs/diagrams/d5_fifo.png">
+</picture>
 
 - Each shard has a **16-byte FIFO** for short messages.
 - Each shard can instead use a **2 KB FIFO** on its own SRAM macro, which
@@ -319,53 +379,86 @@ chroma's header comment lists what it expects;
 
 ## The chroma library
 
-Forty-nine chromas are in `chromas/` (the table [at the top](#chromas-at-a-glance) lists them all).  Each has a simulation test against
-a model of the device at the other end of the wire.  Details of every one,
-with pins, datapath use and how it was verified, are in
-**[docs/chromas.md](docs/chromas.md)**.
+Every chroma in `chromas/`: the protocol, the source file's name, its state
+count, how it occupies the machine
+("one shard" fits beside another chroma with PRISM fractured; "unfractured"
+takes shard 0 with both FIFOs; a pair is two chromas that run together, one
+per shard) and how far it has been verified.  Every chroma passes its RTL
+test and, where the test does not probe internal signals, the same test at
+gate level; "FPGA" means it has also run on the Arty A7 build against real
+hardware.  49 chromas (7 of them unit tests of the datapath), 13 verified on
+the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
+[docs/chroma_verification_log.md](docs/chroma_verification_log.md).
 
-| Protocol | Chromas | How it uses the machine |
-| --- | --- | --- |
-| UART, 8N1 with CRC-8 | `uart_tx`, `uart_rx` | one shard each |
-| SPI slave with CRC-8 | `spislave` | one shard |
-| SPI master, single or quad lane | `spi_master` | unfractured, both FIFOs |
-| I2C master and slave | `i2c_master`, `i2c_slave` | unfractured, both FIFOs |
-| 1-Wire master | `onewire` | unfractured, both FIFOs |
-| WS2812 LED driver | `ws2812` | one shard |
-| Quadrature encoder | `encoder` | one shard |
-| 24-bit GPIO expander (74165 / 74595) | `gpio24` | one shard |
-| Logic analyser and waveform generator | `pio` | unfractured, both FIFOs |
-| USB low-speed device | `usb_ls` | unfractured, both FIFOs |
-| 10BASE-T Ethernet | `eth_tx`, `eth_rx` | one shard each; both at once when fractured |
-| CAN 2.0A node | `can_tx`, `can_rx` | one shard each; a full node when fractured |
-| HDLC / SDLC | `hdlc_tx`, `hdlc_rx` | one shard each |
-| JTAG master | `jtag_master` | unfractured, both FIFOs |
-| ARM SWD host | `swd_host` | unfractured, both FIFOs |
-| PS/2 host | `ps2_host` | one shard |
-| SpaceWire link | `spw_tx`, `spw_rx` | one shard each; a full link when fractured |
-| VGA frame buffer, 160 x 120 RGB222 | `vga_px`, `vga_ln` | one shard each, always as a pair |
-| USB full-speed device | `usb_fs` | unfractured, both FIFOs |
-| USB host, full and low speed | `usb_fs_host`, `usb_ls_host` | unfractured, both FIFOs |
-| LIN 2.x slave | `lin_slave` | unfractured, both FIFOs |
-| MIL-STD-1553B remote terminal | `m1553_rx`, `m1553_tx` | one shard each, fractured pair |
-| PS/2 host, debounced CLK | `ps2_host_deb` | unfractured |
-| IMA ADPCM decoder | `adpcm` | unfractured, both FIFOs |
-| Sigma-delta DAC (PWM, PDM) and ADC | `sddac`, `sddac2`, `sdadc`, `sdadc2` | one shard each |
-| PRBS-7 bit-error-rate tester | `prbs_gen`, `prbs_chk` | one shard each, a loop when fractured |
-| Floppy MFM: flux capture, playback, decoder | `mfm_flux`, `mfm_play`, `mfm_dec` | one shard each |
-| Hardware unit tests | `fifo_loop`, `edge`, `const_tab`, `counter`, `count3`, `cnt_paths`, `spw_fct_stub` | - |
+| Protocol | Chroma | States | Machine | Verified |
+| --- | --- | ---: | --- | --- |
+| UART transmitter, 8N1 with CRC-8 | `uart_tx` | 10 | one shard | FPGA: echo pair with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors |
+| UART receiver, 8N1 with CRC-8 | `uart_rx` | 5 | one shard | FPGA: as `uart_tx`, every byte received up to 3 Mbaud |
+| SPI slave with CRC-8 | `spislave` | 7 | one shard | simulation |
+| SPI / QSPI master, single or quad lane | `spi_master` | 16 | unfractured | simulation |
+| I2C master | `i2c_master` | 25 | unfractured | simulation |
+| I2C slave | `i2c_slave` | 13 | unfractured | simulation |
+| 1-Wire master | `onewire` | 16 | unfractured | simulation |
+| WS2812 LED driver | `ws2812` | 8 | one shard | simulation |
+| Quadrature encoder | `encoder` | 5 | one shard | FPGA: EC11 rotary encoder on the test board, count-exact over eight revolutions |
+| 24-bit GPIO expander (74165 / 74595) | `gpio24` | 7 | one shard | simulation |
+| Logic analyser / waveform generator | `pio` | 5 | unfractured | simulation |
+| USB low-speed device | `usb_ls` | 32 | unfractured | FPGA: enumerated by a Mac, nsh console over vendor requests |
+| USB full-speed device | `usb_fs` | 32 | unfractured | FPGA: enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM |
+| USB full-speed host | `usb_fs_host` | 24 | unfractured | FPGA: FTDI cable loopback, thumb drive boot sector, keyboard + mouse dongle under NuttX |
+| USB low-speed host | `usb_ls_host` | 24 | unfractured | FPGA: a low-speed keyboard enumerated and polled, key reports decoded |
+| 10BASE-T Ethernet transmitter | `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet under NuttX |
+| 10BASE-T Ethernet receiver | `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
+| CAN 2.0A transmitter | `can_tx` | 13 | one shard; pair with can_rx | simulation |
+| CAN 2.0A receiver | `can_rx` | 12 | one shard; pair with can_tx | simulation |
+| HDLC / SDLC transmitter | `hdlc_tx` | 11 | one shard | simulation |
+| HDLC / SDLC receiver | `hdlc_rx` | 10 | one shard | simulation |
+| LIN 2.x slave | `lin_slave` | 31 | unfractured | simulation |
+| MIL-STD-1553B remote terminal, receiver | `m1553_rx` | 13 | fractured pair with m1553_tx | simulation |
+| MIL-STD-1553B remote terminal, transmitter | `m1553_tx` | 13 | fractured pair with m1553_rx | simulation |
+| JTAG master | `jtag_master` | 14 | unfractured | simulation |
+| ARM SWD host | `swd_host` | 20 | unfractured | simulation |
+| PS/2 host | `ps2_host` | 16 | one shard | FPGA: mouse on the test board, 1059 packets with 0 errors once a 1 nF capacitor sits on the CLK input; without it DATA-to-CLK crosstalk on the board lost a frame in four, which `ps2_host_deb` cures in the chroma instead |
+| PS/2 host, debounced CLK | `ps2_host_deb` | 24 | unfractured | FPGA: mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 |
+| SpaceWire transmitter | `spw_tx` | 15 | one shard; link with spw_rx | simulation |
+| SpaceWire receiver | `spw_rx` | 15 | one shard; link with spw_tx | simulation |
+| VGA frame buffer, pixels | `vga_px` | 6 | one shard; always with vga_ln | FPGA: 160 x 120 on a monitor from the Tiny VGA Pmod, checked by a second board |
+| VGA frame buffer, lines | `vga_ln` | 5 | one shard; always with vga_px | FPGA: as vga_px |
+| IMA ADPCM decoder | `adpcm` | 30 | unfractured | FPGA: decodes clips from flash bit-exactly against the Python model |
+| Sigma-delta DAC (PWM output) | `sddac` | 5 | one shard | simulation |
+| Sigma-delta DAC, PDM at 60 Mb/s | `sddac2` | 5 | one shard | FPGA: PDM at 60 Mb/s into the audio Pmod, spectra measured with a Saleae |
+| Sigma-delta ADC, RC integrator | `sdadc` | 2 | one shard | simulation |
+| Sigma-delta ADC, RC integrator, counted window | `sdadc2` | 6 | one shard | simulation |
+| PRBS-7 generator (BERT) | `prbs_gen` | 6 | one shard; pair with prbs_chk | simulation |
+| PRBS-7 error detector (BERT) | `prbs_chk` | 7 | one shard; pair with prbs_gen | simulation |
+| Floppy MFM flux capture | `mfm_flux` | 5 | one shard | simulation, on real KryoFlux / SCP flux captures |
+| Floppy MFM flux playback | `mfm_play` | 10 | one shard | simulation, on real flux captures |
+| Floppy MFM decoder, HD | `mfm_dec` | 16 | one shard | simulation, on real flux captures |
+| Unit test: FIFO loop | `fifo_loop` | 3 | unit test | simulation |
+| Unit test: edge sampler | `edge` | 3 | unit test | simulation |
+| Unit test: constant table | `const_tab` | 14 | unit test | simulation |
+| Unit test: counter mode | `counter` | 7 | unit test | simulation |
+| Unit test: count3 | `count3` | 9 | unit test | simulation |
+| Unit test: counter paths | `cnt_paths` | 24 | unit test | simulation |
+| Unit test: SpaceWire FCT stub | `spw_fct_stub` | 3 | unit test | simulation |
+
+Details of every one, with pins, datapath use and how it was verified, are
+in **[docs/chromas.md](docs/chromas.md)**.
 
 ## Verification
 
 Each chroma is checked at up to four levels.  The first two cover every
 chroma; the others cover what has been taken further so far.
 
-![The four levels of chroma verification](docs/diagrams/d6_verify.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/d6_verify_dark.png">
+  <img alt="The four levels of chroma verification" src="docs/diagrams/d6_verify.png">
+</picture>
 
 | Level | What runs | Where |
 | --- | --- | --- |
 | **1. RTL simulation** | 132 cocotb tests. Each loads a chroma through the CFGMEM loader exactly as software does, then drives the pins with a model of the other device (an I2C slave, a CAN node, a USB host, a JTAG TAP, a SpaceWire peer and so on) and checks the bytes and the timing. | `test/user_peripherals/prism/` |
-| **2. Gate-level simulation** | The same tests, unchanged, on the netlist of the layout. Ten that probe internal signals (a shard's state or FIFO pushes every clock) are skipped there. | same, with `GATES=yes` |
+| **2. Gate-level simulation** | The same tests, unchanged, on the netlist of the layout. Ten that probe internal signals (a shard's state or FIFO pushes every clock) are skipped there. The run takes about 4.5 hours, longer than a GitHub job allows, so it is run locally by `test/gate_level/run_gl.sh` and its logs and cocotb results are committed in `test/gate_level/`. | same, with `GATES=yes` |
 | **3. Firmware tests** | TinyQV programs running from simulated QSPI flash and PSRAM: the CFGMEM loader, the SDK calls, both DMA engines, Ethernet from and to memory, VGA from the frame buffer. | `test/programs/` |
 | **4. FPGA board** | The design on a Digilent Arty A7 with the real QSPI Pmod, running NuttX. | `fpga/arty_a7/`, [docs/chroma_verification_log.md](docs/chroma_verification_log.md) |
 
@@ -382,10 +475,10 @@ Current state of the layout candidate (run `rs2_fix`: `rs2`, LibreLane 3.1.0, th
 The firmware tests were last run at gate level on the previous layout, not
 on this one.
 
-FPGA verification so far covers the VGA pair, which runs on the board
-under NuttX with a real monitor and was also checked from outside with a
-second board.  **The other chromas have not yet been run on the FPGA; that
-column in [docs/chromas.md](docs/chromas.md) is to be filled in.**
+Fifteen chromas have run on the FPGA against real hardware: the table in
+[The chroma library](#the-chroma-library) names what each one talked to,
+and [docs/chroma_verification_log.md](docs/chroma_verification_log.md)
+records every session.
 
 To run the tests:
 
@@ -394,6 +487,26 @@ make -C test                  # the whole RTL suite
 make -C test prism.test       # the PRISM tests only
 make -C test vga_verify       # one firmware test
 ```
+
+## Techniques and flows introduced
+
+*[Step 3 of the restructure: one paragraph per idea, each naming the
+problem, the obvious alternative and its cost, and what PRISM does instead.
+Architecture: fracturing into shards; the state word laid out by consumer;
+the constant table; the CRC register as a counter and the counter paths;
+the bit recoverer with two line codes (Manchester, NRZI); the edge
+sampler with its Data-Strobe clock; SRAM FIFO replay; DMA frame rings; the tracer; LUT-conditional
+breakpoints.  Flows: the yosys-prism compiler; chroma tests against
+peer models; the latch state table placed as standard cells; the power
+stripe step and the right-edge SRAM stack of the layout.]*
+
+## What PRISM cannot do
+
+*[Step 3 of the restructure: the honest limits.  Protocols faster than a
+few bits per clock at 60 MHz; anything needing analogue front ends beyond
+a comparator; protocols whose state count exceeds 32 (or 16 per shard) and
+how that is worked around; the one-shifter-per-shard limit; the FIFO
+depths; the two-shard ceiling on concurrent protocols.]*
 
 ## Pins and memory map
 

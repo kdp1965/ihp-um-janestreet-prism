@@ -27,7 +27,7 @@
 {:pt blend cE2C49C cFADCB4 stroke 1 text cBLK}
 
 {# Define shell blend paint}
-{:ps blend cMOC cSHL}
+{:ps blend cMOC cSHL text cBLK line cBLK}
 
 {# Define white oulined box paint}
 {:po fill cFFFFFF text cBLK border c404040 border-width 1}
