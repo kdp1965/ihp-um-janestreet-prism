@@ -100,14 +100,22 @@ saved state at any time.
 
 ## Numbers
 
-| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) | 3.1, 60 MHz RTL (t31_60a) | 3.1, USB FS RTL (scr60) | 3.1, latch CFGMEM (latch4) | 3.1, latch CFGMEM, trace2 + USB LS RTL (latch4_usb) |
-|---|---|---|---|---|---|---|
-| global-routing overflow | 28365 | 12402 | 11048 | 11473 | 28 | 142 |
-| router closed at iteration | 34 / 14 / 7 | 49 / 13 | 52 / 61 / 67 | 58 / 36 | 48 / 59 | 48 / 53 / 57 |
-| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % | 72094 / 73.52 % | 72457 / 74.32 % | 90392 / 69.90 % | 90764 / 70.14 % |
-| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 | +0.766 / +1.207 / -6.426 | +0.579 / +1.096 / -6.057 | +0.502 / +1.028 / -5.264 | +0.601 / +1.084 / -6.714 |
-| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 | +0.004 / +0.173 | +0.062 / +0.228 | +0.043 / +0.243 | +0.023 / +0.229 |
-| DRC, LVS, antenna | 0 | 0 | 0 | 0 | 0 | 0 |
+| | 3.0.2 (gamepad_b) | 3.1 (t31_cand4) | 3.1, 60 MHz RTL (t31_60a) | 3.1, USB FS RTL (scr60) | 3.1, latch CFGMEM (latch4) | 3.1, latch CFGMEM, trace2 + USB LS RTL (latch4_usb) | 3.1.0, right-edge stack, cnt-paths RTL (rs2) |
+|---|---|---|---|---|---|---|---|
+| global-routing overflow | 28365 | 12402 | 11048 | 11473 | 28 | 142 | 1004 |
+| router closed at iteration | 34 / 14 / 7 | 49 / 13 | 52 / 61 / 67 | 58 / 36 | 48 / 59 | 48 / 53 / 57 | 47 / 55 / 60 |
+| instances / utilisation | 72231 / 71.05 % | 72554 / 73.05 % | 72094 / 73.52 % | 72457 / 74.32 % | 90392 / 69.90 % | 90764 / 70.14 % | 91595 / 71.94 % |
+| setup typ / fast / slow, 14.5 ns derated | +0.598 / +1.148 / -6.192 | +0.635 / +1.132 / -5.211 | +0.766 / +1.207 / -6.426 | +0.579 / +1.096 / -6.057 | +0.502 / +1.028 / -5.264 | +0.601 / +1.084 / -6.714 | +0.595 / +1.290 / -7.312 |
+| hold fast / typ | +0.035 / +0.179 | +0.049 / +0.205 | +0.004 / +0.173 | +0.062 / +0.228 | +0.043 / +0.243 | +0.023 / +0.229 | +0.068 / +0.233 |
+| DRC, LVS, antenna | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+rs2 (2026-12-24, promoted): the SRAM stack moved from the left edge to the
+right edge (x 1295.96, SRAM[1] touching the top edge at y 514.08), Calvin to
+the far left, a 45 % screen over the knot at SRAM[1]'s lower-left corner;
+LibreLane 3.1.0 final.  The centred stack (rs4, GRT 22638) and the pair side
+by side along the bottom (rs3, GRT 10861) never got past global routing: a
+stack away from an edge is a wall across the tile.  Notes in
+docs/notes/session_log_2026-12-23.md.
 
 The latch columns' instance counts include the 4096 latches and their
 multiplexers that were inside the CFGMEM macros before (the macro tile

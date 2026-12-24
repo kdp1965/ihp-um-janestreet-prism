@@ -362,3 +362,10 @@ whose checks rest on the probes skip at gate level (skip=GATE_LEVEL, like trace/
 clock counting made RTL-only and the test re-run at gate level: PASS (334 samples bit-exact, runs/rs2_gl_adpcm.log).
 => rs2 gate level: 118 pass, 10 skipped (white-box), 0 fail.  Full RTL suite re-run: runs/rtl_suite_cnt.log.
 Full RTL suite on cnt-paths (2026-12-24 ~04:40): 145/145 (8 CPU, 1 program, 2 UART, 132 PRISM, 1 CFGMEM, 1 gamepad), runs/rtl_suite_cnt.log.  README verification section updated to rs2.
+
+## PROMOTED (2026-12-24, user: "Merge cnt-paths into main")
+
+local_build <- runs/rs2/final (20 files), local_build/gds/info.yaml <- info.yaml; src/config.json carries the rs2
+recipe (SRAM positions, walls, keep-outs, screens, CALVIN_FL, //rs1 //rs2 //cnt4 notes, //srams //art rewritten);
+docs/notes/librelane31_recipe.md gets the rs2 column.  Then main fast-forwarded to cnt-paths (the main worktree's
+uncommitted ps2 edits were already in cnt-paths: stashed there, not lost).  Nothing pushed.

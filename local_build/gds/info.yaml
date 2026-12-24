@@ -32,6 +32,7 @@ project:
     - "user_peripherals/prism/prism_mrx.v"
     - "user_peripherals/prism/sram_2048x32_bb.v"
     - "user_peripherals/prism/prism_crc.v"
+    - "user_peripherals/prism/prism_step_rom.v"
     - "user_peripherals/prism/latch_shift_reg.v"
     - "user_peripherals/prism/latch_loader.v"
     - "user_peripherals/prism/prism.v"
