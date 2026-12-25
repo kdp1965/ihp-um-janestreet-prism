@@ -27,11 +27,12 @@ host) for bytes to send and FIFO A (read by the host) for bytes received.
 | Level | Meaning |
 | --- | --- |
 | **RTL** | The named cocotb test in `test/user_peripherals/prism/`, which loads the chroma through the CFGMEM loader and drives the pins with a model of the other device. |
-| **Gate level** | The same test, unchanged, on the netlist of the layout. On the current candidate (`rs2`, 2026-12-24) the PRISM suite ran 128 tests at gate level: 118 passed, 10 skipped by design because they probe internal signals (trace, timer 2, the sampler, the sigma-delta Peek monitors, the MFM push monitor), 0 failed. |
+| **Gate level** | The same test, unchanged, on the netlist of the layout. On the submitted netlist (`local_build/nl` = `rs2`, run of 2026-12-24 in `test/gate_level/gl_prism.log`) the PRISM suite ran 132 tests at gate level: 119 passed, 13 are white-box tests that probe internal signals (trace, timer 2, the sampler, the sigma-delta and MFM Peek monitors), 0 logic failures. The log shows two of the white-box tests (`test_sdadc`, `test_sddac`) as FAIL because they lacked the gate-level skip guard and died on the hierarchy probe before running; the guard was added afterwards. |
 | **FPGA** | Run on the Arty A7 build with real hardware. Recorded in [chroma_verification_log.md](chroma_verification_log.md). |
 
-**FPGA status at a glance.**  Fifteen chromas have run on the Arty A7
+**FPGA status at a glance.**  Sixteen chromas have run on the Arty A7
 build against real devices: the UART pair (a USB-serial adapter), the
+SPI / QSPI master (the test board's W25Q128 flash), the
 encoder (an EC11), both PS/2 hosts (a mouse, a keyboard), the USB device
 and host chromas at both speeds (a Mac, an FTDI cable, a thumb drive, HID
 devices), the Ethernet pair (a LAN switch), the VGA pair (a monitor), the
@@ -46,7 +47,7 @@ tests.  The README's chroma library table carries the same column.
 | [uart_tx](#uart_tx) | UART transmit, 8N1, CRC-8 | one shard | `test_uart_tx`, `test_uart_loop` | echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors (2026-12-24) |
 | [uart_rx](#uart_rx) | UART receive, 8N1, CRC-8 | one shard | `test_uart_rx`, `test_uart_loop` | echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors (2026-12-24) |
 | [spislave](#spislave) | SPI slave, CRC-8 | one shard | `test_spislave` | not yet run |
-| [spi_master](#spi_master) | SPI master, single / quad | unfractured | `test_spi_master` | not yet run |
+| [spi_master](#spi_master) | SPI master, single / quad | unfractured | `test_spi_master` | W25Q128 flash: reads 03h / 0Bh / 6Bh / EBh, erase, programs 02h / 32h, SCLK 7.5 and 15 MHz (the 30 MHz reads of 2026-12-24 were of erased flash: see the log); NuttX SmartFS on it |
 | [i2c_master](#i2c_master) | I2C controller | unfractured | `test_i2c_master` | not yet run |
 | [i2c_slave](#i2c_slave) | I2C target | unfractured | `test_i2c_slave` | not yet run |
 | [onewire](#onewire) | 1-Wire master | unfractured | `test_onewire` | not yet run |
@@ -176,7 +177,7 @@ selectable per byte, so it can talk to a QSPI flash.
 | Machine | unfractured, both FIFOs |
 | Pins | SCLK `uo_out[1]`, CS_N `uo_out[2]`, OE `uo_out[3]` (drives external tri-state buffers), IO0..IO3 out `uo_out[7:4]`, IO0..IO3 in `ui_in[4:1]` |
 | Datapath | the multi-bit comm shift (1 or 4 bits per clock), count2 for the read count, constants for the dummy byte |
-| Host | FIFO B = bytes to send, FIFO A = bytes received. COMPARE = bytes to read after the send. Host bit 0 frames chip select; host bit 1 picks single or quad for the next byte. |
+| Host | FIFO B = bytes to send, FIFO A = bytes received. COMPARE = bytes to read after the send. Host bit 0 frames chip select; host bit 1 picks single or quad for the next byte. A frame whose FIFO B runs dry parks (states NEXT_A, NEXT2, NEXT3 in a three-clock round) and resumes when more bytes land, so the host can switch width between the phases of one frame: a QSPI flash's EBh (address on four lanes) and 32h (data on four lanes) are one frame each. |
 
 Single mode is full duplex (8 clocks per byte), quad mode half duplex
 (2 clocks per byte).
@@ -186,7 +187,30 @@ Single mode is full duplex (8 clocks per byte), quad mode half duplex
 - RTL, `test_spi_master`: a QSPI slave model resolves the lanes behind the
   external buffers; single and quad transfers, mixed widths in one frame,
   and the read phase are checked.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA (2026-12-24): the test board's W25Q128JV flash through the board's
+  74LVC126 lane buffers, firmware `test/programs/spi`: JEDEC ID, status
+  registers, unique ID, 240 bytes by Read Data (03h), Fast Read (0Bh) and
+  Quad Output Fast Read (6Bh, the data phase on four lanes) all equal,
+  sector erase and a 64-byte page program read back on one lane and four,
+  SCLK 7.5, 15 and 30 MHz: 755 frames, 0 errors (the 15 / 30 MHz legs read
+  erased flash, all 0xFF, which a late sample point cannot be told on: the
+  real speed table is in the verification log; 15 MHz with raw input pins).
+  Host-side rule learnt on
+  the Saleae: the first bytes of a frame must be in FIFO B before host
+  bit 0 rises (START pops at once; an empty FIFO sends a 00 first), and a
+  frame's whole payload before it opens, since the FSM parks once FIFO B
+  runs dry; the SRAM FIFO holds a page program.  Later the same day the
+  chroma gained its third parked state (17 states) so a parked frame resumes
+  sending: the RTL test gained a 32h-shaped frame (single-lane header, 64
+  bytes on four lanes) and the board re-ran clean with the IO1 buffer
+  enabled.  EBh and 32h first failed on the board because the test board's
+  QSPI buffer had the data and enable pins of its IO2 / IO3 gates swapped
+  (U10 pins 9 / 10 and 12 / 13; the Saleae showed the lanes at the pull-up
+  level where the data should be); after the rework Quad I/O Fast Read (EBh,
+  address and mode on four lanes) and Quad Input Page Program (32h) pass,
+  read back on one lane and four: 774 frames, 0 errors (at 7.5 MHz; the
+  speed sweep of that run compared erased flash, see the log's correction).
 
 ## i2c_master
 
@@ -197,7 +221,7 @@ stretching and no arbitration.
 | --- | --- |
 | Source | `chromas/chroma_i2c_master.v` |
 | Machine | unfractured, both FIFOs |
-| Pins | SCL pull-low `uo_out[1]`, SDA pull-low `uo_out[2]` (1 = drive the line low, through external open-drain buffers), SDA level `ui_in[0]`, SCL level `ui_in[2]` |
+| Pins | SDA pull-low `uo_out[1]`, SCL pull-low `uo_out[2]` (1 = drive the line low, through external open-drain buffers: the test board's lines A and B), SDA level `ui_in[2]`, SCL level `ui_in[0]`. Swapped 2026-12-24 so a GND / VCC / SCL / SDA OLED module plugs straight into the board's GND / VPU / SDA / SCL header |
 | Datapath | count1 for the SCL phases, comm, count2 for the bytes read, a constant for the read address |
 | Host | FIFO B = bytes to write, address first. K0 = the address byte for a read, COMPARE = number of bytes to read. Host bit 0 starts a transaction; the interrupt ends it. A NAK aborts with a STOP and leaves the unsent bytes in FIFO B. |
 
@@ -206,7 +230,12 @@ stretching and no arbitration.
 - RTL, `test_i2c_master`: an I2C slave model resolves the bus and answers
   one address: a write, a read, a write then repeated-START read, and NAKs
   from an absent slave.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA, test board (2026-12-24): an SSD1306 128 x 64 OLED on J_I2C, program
+  `test/programs/i2c`: init, status read, 1026-byte frame-buffer frames, 40
+  animation frames at 20 / 100 / 400 kHz; writes right at every speed, ACK /
+  NAK and reads right at 20 kHz only because the board filters line A's
+  read-back with 1 nF (PS/2 debounce): see the log.
 
 ## i2c_slave
 
@@ -1007,7 +1036,7 @@ FIFO per period, the idle level K0 when the FIFO runs dry.
   16-step ramp, 0 and 255 included), one pop per period, the idle level
   before the first sample and after an underrun, the interrupt per
   underrun.
-- Gate level: see the current run's summary.  FPGA: not yet run (the PDM
+- Gate level: white-box (its Peek reads the shard's state), skipped by design.  FPGA: not yet run (the PDM
   version `sddac2` went to the board instead).
 
 ## sddac2
@@ -1065,7 +1094,7 @@ and the host differences two readings.
   capacitor, the comparator at Vdd / 2) at five input levels: every window
   exactly N clocks, the counts against the model, a late read merging two
   windows without losing a count.
-- Gate level: see the current run's summary.  FPGA: not yet run.
+- Gate level: white-box (its Peek reads the shard's state and count1), skipped by design.  FPGA: not yet run.
 
 ## sdadc2
 
@@ -1119,7 +1148,7 @@ No RTL change.
   bits, the exact count of five sparse errors, an inserted and a dropped
   bit each re-synchronising, a burst declaring loss of sync); the two
   fractured together with injected errors counted one for one.
-- Gate level: see the current run's summary.  FPGA: not yet run.
+- Gate level: passed (`test_prbs`, run of 2026-12-24).  FPGA: not yet run.
 
 ## mfm_flux
 

@@ -943,9 +943,9 @@ the far end:
 | --- | --- |
 | gpio24 | 24-bit GPIO expander: 74165 in, 74595 out |
 | spislave | SPI slave with a CRC-8 trailer |
-| spi_master | SPI master, single or quad lane |
+| spi_master | SPI master, single or quad lane (test board: a W25Q128 flash read, erased and programmed on one lane and four, 03h / 0Bh / 6Bh / EBh / 02h / 32h, SCLK 15 MHz on the FPGA board; NuttX mounts a SmartFS on it) |
 | uart_tx | 8N1 transmitter from the TX FIFO, CRC-8 on request (with uart_rx on the test board: echo through a USB-serial adapter, 115200 to 3 Mbaud, no errors) |
-| i2c_master | I2C controller through external open-drain buffers |
+| i2c_master | I2C controller through external open-drain buffers (test board: an SSD1306 OLED driven and read) |
 | i2c_slave | I2C target on the edge-clocked sampler |
 | onewire | 1-Wire master |
 | ws2812 | WS2812 LED transmitter |

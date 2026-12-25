@@ -12,12 +12,17 @@
 //
 //   PRISM_SIGNAL    TT Pin        Function
 //   ============    ===========   ======================
-//   pin_out[0]      uo_out[1]     SCL pull-low (1 = drive SCL low)
-//   cond_out[0]     uo_out[2]     SDA pull-low (1 = drive SDA low)
-//   prism_in[0]     ui_in[0]      SDA level (the shifter's input)
-//   prism_in[2]     ui_in[2]      SCL level (unused so far: no stretching).  Not ui_in[1]:
-//                                 TinyQV samples ui_in[1] at reset and a pulled-up bus
-//                                 line there would select its debug output mode
+//   cond_out[0]     uo_out[1]     SDA pull-low (1 = drive SDA low)   [test board line A]
+//   pin_out[0]      uo_out[2]     SCL pull-low (1 = drive SCL low)   [line B]
+//   prism_in[2]     ui_in[2]      SDA level (the shifter's input)    [line A's read-back]
+//   prism_in[0]     ui_in[0]      SCL level (unused so far: no stretching) [line B's read-back]
+//
+// SDA on line A and SCL on line B (2026-12-24; before, the other way round):
+// the test board's J_I2C header is GND / VPU / SDA / SCL and the common
+// 128 x 64 OLED modules are GND / VCC / SCL / SDA, so with the lines
+// swapped in the chroma the module plugs straight in.  Not ui_in[1]:
+// TinyQV samples ui_in[1] at reset and a pulled-up bus line there would
+// select its debug output mode.
 //
 // Host side (shard 0, unfractured: it owns both FIFOs):
 //   - FIFO B (shard 1's, TX mode: the host writes) = the bytes to send,
@@ -33,7 +38,7 @@
 //     with a STOP: the unsent bytes stay in FIFO B (the host's error flag).
 //   - the FSM waits in DONE until host_in[0] is cleared.
 //
-// Configuration (ctrl_reg): comm shifts MSB first with SDA (ui_in[0]) as
+// Configuration (ctrl_reg): comm shifts MSB first with SDA (ui_in[2]) as
 // the shifter input, count1 24-bit down counter, FIFO A RX, comm_load_k,
 // flag_latch + latch_en (flag2 = read phase).
 // =======================================================
@@ -52,7 +57,7 @@ module chroma_i2c_master
    // =======================================================
    // Configuration
    // =======================================================
-   localparam [1:0]  SHIFT_IN_SEL       = 2'd0;   // SDA on ui_in[0] feeds the shifter
+   localparam [1:0]  SHIFT_IN_SEL       = 2'd2;   // SDA on ui_in[2] feeds the shifter
    localparam [0:0]  CLR_NOT_LOAD       = 1'b0;   // OUT_COUNT1_CLEAR_LOAD loads from preload
    localparam [0:0]  LATCH_IN_OUT       = 1'b0;
    localparam [0:0]  SHIFT_EN           = 1'b1;
@@ -81,8 +86,8 @@ module chroma_i2c_master
    // shifter's output bit, or 7 = this chroma leaves the pin alone
    localparam [2:0]  PIN_OUT0  = 3'd0, PIN_OUT1 = 3'd1, PIN_OUT2 = 3'd2, PIN_OUT3 = 3'd3;
    localparam [2:0]  PIN_COND0 = 3'd4, PIN_COND1 = 3'd5, PIN_SHIFT = 3'd6, PIN_OFF = 3'd7;
-   localparam [2:0]  UO1_SRC  = PIN_OUT0;          // SCL pull-low
-   localparam [2:0]  UO2_SRC  = PIN_COND0;         // SDA pull-low
+   localparam [2:0]  UO1_SRC  = PIN_COND0;         // SDA pull-low (line A)
+   localparam [2:0]  UO2_SRC  = PIN_OUT0;          // SCL pull-low (line B)
    localparam [2:0]  UO3_SRC  = PIN_OFF;
    localparam [2:0]  UO4_SRC  = PIN_OFF;
    localparam [2:0]  UO5_SRC  = PIN_OFF;
@@ -133,7 +138,7 @@ module chroma_i2c_master
    wire           read_phase;
    wire           fifo_b_empty;
 
-   assign sda_in               = in_data[0];      // SDA level
+   assign sda_in               = in_data[2];      // SDA level (ui_in[2])
    assign shift_data           = in_data[7];      // comm MSB: the bit to send
    assign host0                = in_data[8];      // go
    assign count1_zero          = in_data[10];     // phase timer done

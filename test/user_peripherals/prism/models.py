@@ -202,19 +202,22 @@ class Ws2812Slave(Model):
 
 class I2cSlave(Model):
     ''' I2C target behind the i2c_master chroma's two external open-drain
-        buffers: uo_out[1] = 1 pulls SCL low, uo_out[2] = 1 pulls SDA low.
-        Every clock the model resolves the two lines (master pull-lows, its
-        own SDA pull-low, else the pull-ups) and drives them back into
-        ui_in[1] (SCL) and ui_in[0] (SDA), then decodes START / STOP /
+        buffers: uo_out[scl_out] = 1 pulls SCL low, uo_out[sda_out] = 1
+        pulls SDA low (the chroma: SDA on uo_out[1] / ui_in[2] = the test
+        board's line A, SCL on uo_out[2] / ui_in[0] = line B).  Every clock
+        the model resolves the two lines (master pull-lows, its own SDA
+        pull-low, else the pull-ups) and drives them back into ui_in[scl_in]
+        and ui_in[sda_in], then decodes START / STOP /
         bytes, ACKs its address (and every byte written to it), and serves
         `read_data` on reads until the master NAKs.  Events: ('start',),
         ('stop',), ('addr', byte, acked), ('write', byte, acked),
         ('read', byte, master_acked). '''
 
-    def __init__(self, dut, address, scl_in=1, sda_in=0):
+    def __init__(self, dut, address, scl_in=1, sda_in=0, scl_out=1, sda_out=2):
         super().__init__(dut)
         self.addr = address
         self.scl_in, self.sda_in = scl_in, sda_in   # ui_in pins carrying the line levels
+        self.scl_out, self.sda_out = scl_out, sda_out   # uo_out bits that pull the lines low
         self.read_data = []
         self.rx = []
         self.events = []
@@ -233,8 +236,8 @@ class I2cSlave(Model):
             await RisingEdge(self.dut.clk)
             clock_i += 1
             uo = int(self.dut.uo_out.value)
-            scl = 0 if (uo >> 1) & 1 else 1
-            sda = 0 if ((uo >> 2) & 1 or self.drive_low) else 1
+            scl = 0 if (uo >> self.scl_out) & 1 else 1
+            sda = 0 if ((uo >> self.sda_out) & 1 or self.drive_low) else 1
             self.dut.ui_in[self.scl_in].value = scl
             self.dut.ui_in[self.sda_in].value = sda
             if scl and scl_prev:                              # SDA moves while SCL high

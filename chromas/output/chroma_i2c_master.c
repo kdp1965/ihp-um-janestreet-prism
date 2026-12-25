@@ -34,7 +34,7 @@ const uint32_t chroma_i2c_master[] =
    0x00000060, 0x0000000c, 0x01ff5556, 0xffffffd6, 
    0x00000020, 0x04004014, 0x0000aa30, 0x7ffffff5, 
    0x0000003c, 0x0000001c, 0x015540f5, 0x7fea87d4, 
-   0x0000007c, 0x00000000, 0x0154a096, 0x7fea57c0, 
+   0x0000007c, 0x00000000, 0x0154a096, 0x7fea57c4, 
    0x00000034, 0x00000014, 0x00015480, 0x7fffffd4, 
    0x00000000, 0x0000000c, 0x0bff5471, 0xfffff9dc, 
    0x00000134, 0x00000014, 0x0a015460, 0x7ffff9d4, 
@@ -47,5 +47,5 @@ const uint32_t chroma_i2c_master[] =
 };
 const uint32_t chroma_i2c_master_count   = 128;
 const uint32_t chroma_i2c_master_width   = 128;
-const uint32_t chroma_i2c_master_ctrlReg = 0x60002100;
-const uint32_t chroma_i2c_master_pinmuxReg = 0x001FFFE0;
+const uint32_t chroma_i2c_master_ctrlReg = 0x60002102;
+const uint32_t chroma_i2c_master_pinmuxReg = 0x001FFFC4;

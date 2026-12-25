@@ -810,3 +810,193 @@ resets the chip, so the PREVIOUS flash image runs and answers for the 1.5 s
 before the new one is programmed; a host script that starts talking on the
 banner was testing the old build.  Run the trials after the flash with a
 plain reset (`uart_peer.py` opens the UART itself).
+
+## SPI / QSPI master (chroma_spi_master) against the test board's W25Q128 flash
+
+### 2026-12-24
+
+Unfractured, both FIFOs; firmware `test/programs/spi` (console mode: the
+output is TinyQV's UART tapped inside the FPGA, since the chroma owns
+`uo_out[7:1]`).  Board: EN_QSPI on, JP_TGT_CS on, JP_QSPI_IO1 OPEN (IO1
+is the flash's MISO on one lane, our buffer must not drive it), the ui1
+to ui4 rows on their QSPI positions.  The chroma drives IO0..IO3 from
+`uo_out[7:4]` through the 74LVC126 (OE = `uo_out[3]`), SCLK `uo_out[1]`,
+CS `uo_out[2]`, and reads the lanes back on `ui_in[4:1]`.
+
+| step | result |
+|---|---|
+| JEDEC ID (9Fh) | EF 40 18, W25Q128JV |
+| status 1 / 2 (05h / 35h), unique ID (4Bh, 4 dummies) | 02 / 02 (QE set), e4 66 20 b7 97 13 18 2f |
+| 240 bytes: Read Data 03h, Fast Read 0Bh (1 dummy), Quad Output Fast Read 6Bh | all three equal |
+| 06h, sector erase 20h at FF0000, poll 05h, blank check | WEL set, 44 ms, all FF |
+| page program 02h, 64 bytes in one 68-byte frame | 1.2 ms, read back equal on one lane (03h) and four (6Bh) |
+| SCLK 30 / 15 / 7.5 MHz (PRELOAD 0 / 1 / 3) | 03h, 0Bh, 6Bh equal at each |
+| total | 755 frames, 0 failures |
+
+Two hours were spent on a firmware bug that looked like a board fault
+(all zeros back, no pull-up seen).  The Saleae on the lanes, SCLK and CS
+settled it in one capture: the flash saw `00 9F 00 00`, not `9F 00 00
+00`.  Raising host bit 0 before pushing the command byte lets START pop
+an empty FIFO B, so a 00 goes out first and every answer arrives one byte
+late and the command is never recognised.  The same shape of mistake
+in the page-program frame (pushing while the FSM ran) parked the FSM in
+NEXT2 with five bytes sent and FIFO B full.  Rules for a host: the first
+bytes of a frame are in FIFO B before host bit 0 rises, a frame's whole
+payload is in FIFO B before the frame opens (the SRAM FIFO holds a page),
+and bytes for a later phase are pushed after the width change while the
+FSM is parked.  The cocotb test pushes before it raises the host bit, so
+it never saw the bug.  Capture tooling: `saleae_capture.py` through Logic
+2's automation server (a scratch venv with `logic2-automation`), the
+chip reset by opening the console port, frames decoded per CS from the
+CSV on the SCLK rising edges.
+
+### 2026-12-24, later: the IO1 buffer enabled, mixed widths, a board erratum
+
+With JP_QSPI_IO1 fitted the whole single / quad-read run passes again (751
+frames, 0 failures): the chroma releases OE in its read states, so the
+flash's MISO is never fought.  To try the commands where IO1 is an input to
+the flash (EBh Quad I/O read, 32h quad input page program) the chroma had
+to learn to resume sending after it parked: the compiler gives a state two
+conditional legs, so the three-way wait (more to send / bytes to read /
+host ends the frame) became a three-state round NEXT_A, NEXT2, NEXT3 (17
+states; the compiler numbers states in case order, so NEXT3 is the last
+case item to keep code 16).  `test_spi_master` gained a 32h-shaped frame
+and passes; the firmware waits for "parked" as any of the three states.
+
+EBh and 32h then failed on the board with the same data every time, and
+the Saleae on the lanes showed why: bits 2 and 3 of every nibble sat at
+the pull-up level.  The GPIO walk of uo4..uo7 (after giving uo6 / uo7 to
+the peripherals with GPIO_OUT_SEL = 0xC0: at reset uo6 is the debug UART
+and uo7 a debug signal, so a chroma on those pins needs that write) moved
+IO0 and IO1 but not IO2 or IO3, and the routed board file settles it: on
+U10, the QSPI 74LVC126, gates 3 and 4 have their data and enable pins
+swapped (pin 9 = QSPI_OE, pin 10 = UO6; pin 12 = QSPI_OE, pin 13 = UO7,
+where the part has 3A / 4A on 9 / 12 and 3OE / 4OE on 10 / 13).  IO2 / IO3
+are therefore driven to the OE level while uo6 / uo7 are high and float
+otherwise.  Quad reads work because the flash drives those lanes; quad
+writes and quad addresses needed a rework (swap 9 with 10 and 12 with
+13).  `make LINE_LOOP=1` builds a lane walk for checking it with a meter.
+
+### 2026-12-24, after the rework
+
+The lane walk reads 1, 2, 4, 8 and the whole program passes:
+
+| step | result |
+|---|---|
+| everything above (ID, status, unique ID, 03h = 0Bh = 6Bh, erase, 02h program) | as before |
+| Quad I/O Fast Read EBh of the 02h page (address + mode on four lanes, 4 dummy clocks) | equals the pattern |
+| Quad Input Page Program 32h, 64 bytes, read back by 03h and EBh | equals the second pattern |
+| the same 32h frame with FIFO B on the 16-deep flop FIFO, 12 bytes | equals |
+| SCLK 30 / 15 / 7.5 MHz: 03h, 0Bh, 6Bh, EBh of 240 bytes | all equal |
+| total | 774 frames, 0 failures |
+
+So every W25Q read and program command a NuttX `w25qxxxjv` driver issues
+(EBh reads, 02h programs, and the quad 32h if wanted) runs on the chroma.
+
+### 2026-12-24, evening: the SCLK sweep corrected, and a file system
+
+The sweep above read address 0, which is erased flash: 240 bytes of 0xFF
+compare equal however late the sample point is, so its 15 and 30 MHz
+"ok" meant nothing.  The NuttX QSPI driver (below) read the JEDEC ID at
+30 MHz as `fb 10 06` instead of `ef 40 18`, each byte two bits late, and
+the sweep now reads the page programmed in step 5 with the inputs through
+the two-flop synchronizer (CFG0[19:18] = 0, the compiled default) and raw:
+
+| SCLK | inputs through 2 flops | inputs raw |
+|---|---|---|
+| 7.5 MHz | 03h 0Bh 6Bh EBh ok | ok |
+| 15 MHz | all FAIL (one bit late) | ok |
+| 30 MHz | all FAIL (two bits late) | FAIL (one bit late) |
+
+The chroma samples a lane at the end of SCLK high, one period after the
+flash launched the bit on the falling edge, so the round trip (the flash's
+7 ns clock-to-output, the lane buffer, the pins) must fit in a period: on
+the FPGA board (unconstrained fabric routing to and from the pads, the
+flash's 6 to 7 ns, the trace) the round trip measures between 35 and 65 ns, 15 MHz with raw inputs.
+The Saleae at 500 MS/s (SCLK and the lanes at the board) puts the flash
+and board part at 4 to 8 ns after SCLK's falling edge at 30 and 15 MHz
+alike, so the rest is inside the FPGA.  Not the connectors, jumpers or the
+lane buffer.  Writes clock out correctly at every speed (the flash samples
+on the rising edge, half a period after the lane changes).  The firmware
+and the NuttX driver use raw inputs and the test board runs at 15 MHz.
+
+*The FPGA's share, measured in Vivado's routed designs* (the SCLK register
+to its pad, the IO1 pad to the shard 0 comm shifter): 9.5 + 21.3 ns in
+the bitstream in use (cnt60: the Pmod pins are false paths in
+prism_arty.xdc), 37 ns with the flash; with input and output delays on
+every Pmod pin (build qspi60) 8.8 + 18.7, 33.5 ns with the flash against
+the 33.3 ns period, and the board read the same: raw 15 MHz right, 30 MHz
+a bit late.  Fourteen of the 18.7 ns are routing from the JC pad into the
+PRISM, and the lanes fan out in raw mode into every condition of both
+shards.  A third build with only the SCLK and lane-to-shifter paths
+constrained was stopped: the FPGA board has proved the chroma, and
+30 MHz there is not worth a floorplan.
+
+*The chip's share, from OpenSTA on the signed-off netlist* (runs/rs2,
+SPEF, the SDC's `set_false_path -from ui_in` lifted): the SCLK register
+to the uo_out[1] port 2.7 ns typical; the ui_in[2] port to the shard 0
+comm shifter's D pin 8.1 ns typical and 13.0 ns slow (the worst
+structural path, through the condition logic; the data path alone is
+shorter).  Outside the design, Tiny Tapeout's multiplexer and pads: the
+only published measurement is 20 ns for the pad-to-pad round trip
+through the mux on the TT 3.5 sky130 silicon (tinytapeout.com/specs/gpio);
+nothing is published for the IHP chips.  So at 30 MHz the chip's budget
+is 2.7 + mux and pads out + 7 flash + mux and pads in + 8.1 against
+33.3 ns: with a sky130-like mux it does not close in the typical corner
+and misses by 10 ns in the slow one.  **The dependable read speed of the
+chroma as submitted is 15 MHz on the chip as on the FPGA board**; 30 MHz
+reads need the sample point moved half a period later (sample bit k
+during the next bit's SCLK low, one extra half-period state after the
+last bit, 1.5 periods = 50 ns of budget), a chroma change with no RTL
+change.  Not done.
+
+**NuttX** (`arch/risc-v/src/tinyqv/tinyqv_qspi.c`, config `flash`): the
+chroma as a QSPI lower half for the stock `w25qxxxjv` MTD driver, the
+first 2 MB as `/dev/smart0` (SMART), SmartFS at `/mnt/flash`.  Every
+driver command runs: 9Fh, 05h / 35h, 06h, 20h, 02h page programs and EBh
+Quad I/O reads of 1019-byte sectors.  One TinyQV trap: SmartFS reads the
+16-bit next-sector field at byte offset 1 with a halfword load, and the
+core returns the word's bytes rotated (0xFFFF read as 0x01FF, "logical
+sector 511 not allocated"); `CONFIG_SMARTFS_ALIGNED_ACCESS` reads such
+fields byte-wise.
+
+## I2C master (chroma_i2c_master) against an SSD1306 OLED
+
+### 2026-12-24
+
+The 128 x 64 OLED module on the test board's J_I2C header, the first
+time the I2C master ran outside simulation.  Pins swapped first: the
+header is GND / VPU / SDA / SCL and the module GND / VCC / SCL / SDA, so
+the chroma now pulls SDA low through line A (`uo_out[1]`, JP_OD_A) and SCL
+through line B (`uo_out[2]`, JP_OD_B), and reads SDA back on `ui_in[2]`
+(the ui2 row on its OD_A position); the slave model's pins became
+parameters and `test_i2c_master` passes with the new ones.  Program
+`test/programs/i2c` (test/i2c.hex): probe, a wrong address, the SSD1306
+init sequence as one 26-byte frame, the status byte read back, the frame
+buffer (border, text at 2x, three lines) as one 1026-byte frame from the
+SRAM FIFO (FIFO B on SRAM[1], CFG0[31] of shard 1), 40 frames of a moving
+box, at 20, 100 and 400 kHz.  JP_VPU 5V; the module's VCC is VPU.
+
+| SCL | writes | 1026-byte frame | wrong address | status read |
+|---|---|---|---|---|
+| 20 kHz | ok | 470 ms | NAK seen | 41 off, 01 on: right |
+| 100 kHz | ok, the display shows the picture | 98 ms | "ACK" | 00 |
+| 400 kHz, VPU 3V3 | ok | 28 ms | "ACK" | 00 |
+| 400 kHz, VPU 5V | false NAKs after 3F / 7F | aborted | "ACK" | 00 |
+
+The chroma worked the first time; the ACK / read-side oddities above
+are the board: line A's read-back goes through 10 k and the 1 nF
+capacitor added for the PS/2 CLK debounce, a 10 us time constant.
+Sampling IN_DATA from the firmware during 10 kHz frames (SCOPE=1 in the
+program) showed the slave's ACK reaching the PRISM about a phase after
+the bus had it, and a wrong address NAKing properly at 10 kHz.  The
+chroma samples ACK two phases after it releases SDA, so NAKs and read
+bits are right only when a phase is longer than about 15 us (SCL below
+~20 kHz); writes do not need the read-back and run at 400 kHz.  Before
+the chip's board: drop the capacitor or make it 100 pF (1 us), or keep
+SDA on the unfiltered line B and cross the OLED's cable.  Also seen: a
+reset in the middle of a frame leaves the display holding SDA low until
+it gets clocks, so the program starts with a 9-clock read frame to an
+absent address (bus recovery); and most SSD1306 modules do answer the
+status read (0x41 with the display off, 0x01 on).  I2C master: 228
+frames, 0 failures at 20 and 100 kHz.

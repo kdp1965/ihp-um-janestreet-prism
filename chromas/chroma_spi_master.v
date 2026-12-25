@@ -94,24 +94,25 @@ module chroma_spi_master
    // =======================================================
    // States
    // =======================================================
-   localparam [3:0]  STATE_IDLE      = 4'd0;   // CS high
-   localparam [3:0]  STATE_START     = 4'd1;   // CS low, setup
-   localparam [3:0]  STATE_NEXT_A    = 4'd2;   // anything to send?
-   localparam [3:0]  STATE_NEXT_B    = 4'd3;   // pop it, by width
-   localparam [3:0]  STATE_NEXT2     = 4'd4;   // anything to read, or done?
-   localparam [3:0]  STATE_RX_D      = 4'd5;   // dummy byte, by width
-   localparam [3:0]  STATE_TX_LOW_S  = 4'd6;   // single lane, SCLK low
-   localparam [3:0]  STATE_TX_HIGH_S = 4'd7;   // single lane, SCLK high; shift at the end
-   localparam [3:0]  STATE_TX_LOW_Q  = 4'd8;   // quad, SCLK low
-   localparam [3:0]  STATE_TX_HIGH_Q = 4'd9;   // quad, SCLK high
-   localparam [3:0]  STATE_RX_LOW_S  = 4'd10;  // read phases: lanes released
-   localparam [3:0]  STATE_RX_HIGH_S = 4'd11;
-   localparam [3:0]  STATE_RX_LOW_Q  = 4'd12;
-   localparam [3:0]  STATE_RX_HIGH_Q = 4'd13;
-   localparam [3:0]  STATE_BYTE_END  = 4'd14;  // push the byte received
-   localparam [3:0]  STATE_END       = 4'd15;  // CS hold, then high
+   localparam [4:0]  STATE_IDLE      = 5'd0;   // CS high
+   localparam [4:0]  STATE_START     = 5'd1;   // CS low, setup
+   localparam [4:0]  STATE_NEXT_A    = 5'd2;   // anything to send?
+   localparam [4:0]  STATE_NEXT_B    = 5'd3;   // pop it, by width
+   localparam [4:0]  STATE_NEXT2     = 5'd4;   // anything to read, or done?
+   localparam [4:0]  STATE_RX_D      = 5'd5;   // dummy byte, by width
+   localparam [4:0]  STATE_TX_LOW_S  = 5'd6;   // single lane, SCLK low
+   localparam [4:0]  STATE_TX_HIGH_S = 5'd7;   // single lane, SCLK high; shift at the end
+   localparam [4:0]  STATE_TX_LOW_Q  = 5'd8;   // quad, SCLK low
+   localparam [4:0]  STATE_TX_HIGH_Q = 5'd9;   // quad, SCLK high
+   localparam [4:0]  STATE_RX_LOW_S  = 5'd10;  // read phases: lanes released
+   localparam [4:0]  STATE_RX_HIGH_S = 5'd11;
+   localparam [4:0]  STATE_RX_LOW_Q  = 5'd12;
+   localparam [4:0]  STATE_RX_HIGH_Q = 5'd13;
+   localparam [4:0]  STATE_BYTE_END  = 5'd14;  // push the byte received
+   localparam [4:0]  STATE_END       = 5'd15;  // CS hold, then high
+   localparam [4:0]  STATE_NEXT3     = 5'd16;  // the host's turn: end the frame, or round again
 
-   reg   [3:0]    curr_state, next_state;
+   reg   [4:0]    curr_state, next_state;
 
    // =======================================================
    // Inputs
@@ -252,16 +253,20 @@ module chroma_spi_master
             end
          end
 
+      // A parked frame goes round NEXT_A -> NEXT2 -> NEXT3 -> NEXT_A every three
+      // clocks: NEXT_A watches FIFO B (more to send, at whatever width the host
+      // has set since), NEXT2 the read count, NEXT3 the host's frame bit.  The
+      // compiler gives a state two conditional legs, so the three-way decision
+      // takes two states; a frame can mix widths in any order (a QSPI flash's
+      // EBh / 32h: the command on one lane, the address or data on four).
       STATE_NEXT2:
          begin
             if (!count2_cmp)                       // bytes still to read
                next_state = STATE_RX_D;
-            else if (!host0)                       // the host ends the frame
-            begin
-               count1_load = 1'b1;
-               next_state  = STATE_END;
-            end
+            else if (count2_cmp)
+               next_state = STATE_NEXT3;
          end
+
 
       STATE_RX_D:                                  // the dummy byte: K3 (quad) / K0 (single)
          begin
@@ -424,6 +429,19 @@ module chroma_spi_master
                host_irq   = 1'b1;
                next_state = STATE_IDLE;
             end
+         end
+
+      // (last in the case: the compiler numbers the states in case order, so
+      // NEXT3 keeps code 16 and the others their codes)
+      STATE_NEXT3:
+         begin
+            if (!host0)                            // the host ends the frame
+            begin
+               count1_load = 1'b1;
+               next_state  = STATE_END;
+            end
+            else if (host0)
+               next_state = STATE_NEXT_A;
          end
 
       default:

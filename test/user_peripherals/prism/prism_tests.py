@@ -601,7 +601,7 @@ class I2cMasterTest(PrismTest):
         tqv, bench, dut = self.tqv, self.bench, self.dut
         ADDR, HALF = 0x3C, 24
         await tqv.write_byte_reg(REG_HOST, 0x00)
-        slave = self.start(I2cSlave(dut, ADDR, scl_in=2))
+        slave = self.start(I2cSlave(dut, ADDR, scl_in=0, sda_in=2, scl_out=2, sda_out=1))   # SDA = line A (uo1 / ui2), SCL = line B (uo2 / ui0)
         await bench.load_chroma(chroma_i2c_master, chroma_i2c_master_ctrlReg, chroma_i2c_master_pinmuxReg)
         await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)      # FIFO B: the host writes
         await tqv.write_word_reg(REG_CFG2, 14)                              # input 16 = flag2 (read phase)
@@ -975,7 +975,8 @@ class SpiMasterTest(PrismTest):
             await tqv.write_byte_reg(REG_COMPARE, nread)
             await tqv.write_byte_reg(REG_HOST, FRAME | width)
             await self.clocks(clocks)
-            assert await bench.curr_state() == 4, await bench.curr_state()    # NEXT2: waiting for the host
+            parked = await bench.curr_state()
+            assert parked in (2, 4, 16), parked                              # parked: NEXT_A / NEXT2 / NEXT3
             await tqv.write_byte_reg(REG_HOST, width)                         # end the frame
             await self.clocks(HALF * 2 + 20)
             assert await bench.irq() and await bench.curr_state() == 0
@@ -1015,7 +1016,7 @@ class SpiMasterTest(PrismTest):
         await tqv.write_byte_reg(REG_COMPARE, 0)
         await tqv.write_byte_reg(REG_HOST, FRAME)                              # single width
         await self.clocks(8 * 2 * HALF + 60)
-        assert await bench.curr_state() == 4 and slave.rx == [0x6B]
+        assert await bench.curr_state() in (2, 4, 16) and slave.rx == [0x6B]
         await quad_mode()                                                      # switch width mid-frame ...
         await tqv.write_byte_reg(REG_HOST, FRAME | QUAD)                       # ... before pushing: a byte
         slave.tx = [0x12, 0x34]                                                # goes out as soon as it lands
@@ -1025,7 +1026,7 @@ class SpiMasterTest(PrismTest):
         await tqv.write_byte_reg(REG_COMPARE, 2)                               # the read count after the pushes:
                                                                                # with FIFO B empty it would read at once
         await self.clocks(4 * 2 * 2 * HALF + 100)
-        assert await bench.curr_state() == 4
+        assert await bench.curr_state() in (2, 4, 16)
         await tqv.write_byte_reg(REG_HOST, QUAD)
         await self.clocks(HALF * 2 + 20)
         assert await bench.irq() and await bench.curr_state() == 0
@@ -1033,6 +1034,30 @@ class SpiMasterTest(PrismTest):
         assert slave.rx == [0x6B, 0x00, 0x10], [hex(v) for v in slave.rx]
         assert await fifo_a() == [0xFF, 0x12, 0x34]                            # the command's full-duplex byte, then the read
         assert slave.events == ['cs_low', 'cs_high']
+
+        self.log("quad input page program shape: a 4-byte single-lane header, then 64 bytes on four lanes")
+        await single_mode()
+        slave.rx.clear(); slave.events.clear(); slave.tx = [0xFF] * 80
+        hdr = [0x32, 0xFF, 0x01, 0x00]
+        data = [(0xE7 - 3 * i) & 0xFF for i in range(64)]                      # low nibbles with bits 3:2 clear too
+        for b in hdr:
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+        await tqv.write_byte_reg(REG_COMPARE, 0)
+        await tqv.write_byte_reg(REG_HOST, FRAME)
+        await self.clocks(4 * 8 * 2 * HALF + 60)
+        assert await bench.curr_state() in (2, 4, 16) and slave.rx == hdr, [hex(x) for x in slave.rx]
+        await quad_mode()
+        await tqv.write_byte_reg(REG_HOST, FRAME | QUAD)
+        for b in data:                                                         # pushed while the FSM sends: the pops keep up
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
+        await self.clocks(64 * 2 * 2 * HALF + 100)
+        assert await bench.curr_state() in (2, 4, 16)
+        await tqv.write_byte_reg(REG_HOST, QUAD)
+        await self.clocks(HALF * 2 + 20)
+        assert await bench.irq() and await bench.curr_state() == 0
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        assert slave.rx == hdr + data, [hex(x) for x in slave.rx[:12]]
+        assert await fifo_a() == [0xFF] * 4                                    # the header's full-duplex bytes only
 
         await bench.disable()
         for reg, v in ((REG_COMM_PINS, 0), (REG_CONST, 0), (REG_CFG0 + SHARD1, 0), (REG_FIFO_ST, 0), (REG_FIFO_ST + SHARD1, 0)):

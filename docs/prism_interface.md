@@ -2128,16 +2128,21 @@ bus, and the line levels come back on ui_in pins:
 
 | signal | pin | function |
 |---|---|---|
-| pin_out[0] | uo_out[1] | SCL pull-low |
-| cond_out[0] | uo_out[2] | SDA pull-low (the data bit is `cond_out[0] = 1; if (shift_data) cond_out[0] = 0`) |
-| in[0] | ui_in[0] | SDA level, also the shifter's input (shift_in_sel = 0) |
-| in[2] | ui_in[2] | SCL level (unused so far: no clock stretching); not ui_in[1], see below |
+| cond_out[0] | uo_out[1] | SDA pull-low (the data bit is `cond_out[0] = 1; if (shift_data) cond_out[0] = 0`); the test board's line A |
+| pin_out[0] | uo_out[2] | SCL pull-low; line B |
+| in[2] | ui_in[2] | SDA level, also the shifter's input (shift_in_sel = 2); line A's read-back |
+| in[0] | ui_in[0] | SCL level (unused so far: no clock stretching); line B's read-back.  Not ui_in[1], see below |
+
+SDA on line A and SCL on line B since 2026-12-24 (before, the other way
+round): the test board's J_I2C header is GND / VPU / SDA / SCL and the
+common 128 x 64 OLED modules are GND / VCC / SCL / SDA, so with the lines
+swapped in the chroma the module plugs straight into the header.
 
 A board note that applies to both I2C chromas: TinyQV samples ui_in[1]
 at reset and, if it is high, switches on its debug register-data mode,
 which takes over uo_out[5:2] (project.v).  A pulled-up bus line on
-ui_in[1] would therefore hijack the PRISM's outputs at power-up, so SCL
-is read on ui_in[2].  (The unit tests found this the hard way: an I2C
+ui_in[1] would therefore hijack the PRISM's outputs at power-up, so the
+lines are read on ui_in[0] and ui_in[2].  (The unit tests found this the hard way: an I2C
 bus model still driving ui_in[1] high in the clock before the next
 test's reset put the CPU into that mode and the following test lost
 uo_out[2]; the bench now forces every ui_in bit low before a reset.)

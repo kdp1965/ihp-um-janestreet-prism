@@ -340,10 +340,10 @@ async def test_m1553_rate(dut):
 async def test_prbs(dut):
     await run(dut, PrbsTest)
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: Peek reads the shard's state and count1
 async def test_sdadc(dut):
     await run(dut, SdAdcTest)
 
-@cocotb.test()
+@cocotb.test(skip=GATE_LEVEL)             # white-box: Peek reads the shard's state
 async def test_sddac(dut):
     await run(dut, SdDacTest)

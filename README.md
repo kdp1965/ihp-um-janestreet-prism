@@ -104,10 +104,10 @@ PRISM, and the stretch goals have run against real equipment.
 | Asked for | On PRISM | Verified |
 | --- | --- | --- |
 | UART | `uart_tx`, `uart_rx`: 8N1 with a CRC-8 trailer, one shard each, so a full duplex port fits in one PRISM | simulation, both directions and a loopback; FPGA: echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors |
-| SPI | `spislave`; `spi_master` in single or quad lane, with a read count and a dummy byte | simulation |
-| I2C | `i2c_master` with repeated start and byte reads; `i2c_slave` on the edge sampler | simulation |
+| SPI | `spislave`; `spi_master` in single or quad lane, with a read count and a dummy byte | simulation; FPGA: the master read, erased and programmed the test board's W25Q128 flash on one lane and on four (03h, 0Bh, 6Bh, EBh Quad I/O, 02h, 32h quad program), SCLK 15 MHz on the FPGA board (30 MHz clocks out; reads at 30 MHz would need a later sample point: the flash, the Tiny Tapeout mux and the pads use up the one-period budget on the chip too) |
+| I2C | `i2c_master` with repeated start and byte reads; `i2c_slave` on the edge sampler | simulation; FPGA: the master drove and read back an SSD1306 OLED on the test board (100 kHz writes, 20 kHz reads: the board filters the SDA read-back) |
 | USB low speed | `usb_ls`, a 1.5 Mb/s device: tokens, DATA, ACK / NAK, CRC-16 | FPGA: enumerated by a Mac, a shell served over vendor requests |
-| 10 Mbit Ethernet | `eth_tx` and `eth_rx` together, one shard each: 10BASE-T with link pulses, Manchester both ways, frames of 1.5 KB through the SRAM FIFOs and the DMA | FPGA: frames on a LAN switch, DHCP, ping and telnet under NuttX |
+| 10 Mbit Ethernet | `eth_tx` and `eth_rx` together, one shard each: 10BASE-T with link pulses, Manchester both ways, frames of 1.5 KB through the SRAM FIFOs and the DMA | FPGA: frames on a LAN switch, DHCP, ping, telnet and wget under NuttX |
 
 Beyond the letter of the brief, the USB work went on to a full-speed
 device at 12 Mb/s and to USB hosts at both speeds, which have enumerated a
@@ -116,14 +116,13 @@ the library is the subject of the next section.
 
 ## Protocols the chip was not designed for
 
-The question the competition asks first is whether the chip can be
-reprogrammed for protocols it was not designed for.  PRISM's answer is in
-its own history.  The datapath was shaped around the first chromas written
-for it, on day one: a UART transmitter, an SPI slave, a WS2812 LED driver,
+One question the competition asks is to show feature the architecture makes possible
+that was not mentioned.  PRISM's answer is in its own history.  The datapath was shaped
+around the first chromas written for it on day: a UART transmitter, an SPI slave, a WS2812 LED driver,
 a quadrature encoder and a shift-register GPIO expander.  Everything else,
-the rest of the brief included, was added by writing a chroma, and each new
+the rest of the brief included, was added by writing another chroma, and each new
 chroma either ran on the hardware as it stood or asked for one more
-datapath feature, which then stayed and served the protocols after it.
+datapath feature, which then stayed and served the protocols after it.  
 
 The library holds 49 chromas.  Seven are unit tests of the hardware; the
 other 42 implement 29 protocols and functions, because a port's transmitter
@@ -395,8 +394,8 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | UART transmitter, 8N1 with CRC-8 | `uart_tx` | 10 | one shard | FPGA: echo pair with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors |
 | UART receiver, 8N1 with CRC-8 | `uart_rx` | 5 | one shard | FPGA: as `uart_tx`, every byte received up to 3 Mbaud |
 | SPI slave with CRC-8 | `spislave` | 7 | one shard | simulation |
-| SPI / QSPI master, single or quad lane | `spi_master` | 16 | unfractured | simulation |
-| I2C master | `i2c_master` | 25 | unfractured | simulation |
+| SPI / QSPI master, single or quad lane | `spi_master` | 17 | unfractured | FPGA: the test board's W25Q128 flash on one lane and four (ID, reads 03h / 0Bh / 6Bh / EBh, erase, page programs 02h / 32h), SCLK 7.5 and 15 MHz (30 MHz reads sample a bit early: the one-period read budget is used up by the flash, the mux and the pads), 739 frames, 0 errors at 15 MHz; NuttX QSPI lower half + SmartFS on it |
+| I2C master | `i2c_master` | 25 | unfractured | FPGA: an SSD1306 128 x 64 OLED on the test board (init, frame buffer as one 1026-byte frame, status read back), 100 kHz writes, 20 kHz reads (the board's read-back filter) |
 | I2C slave | `i2c_slave` | 13 | unfractured | simulation |
 | 1-Wire master | `onewire` | 16 | unfractured | simulation |
 | WS2812 LED driver | `ws2812` | 8 | one shard | simulation |
@@ -407,7 +406,7 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | USB full-speed device | `usb_fs` | 32 | unfractured | FPGA: enumerated by a Mac at 60 and 48 MHz, nsh over CDC ACM |
 | USB full-speed host | `usb_fs_host` | 24 | unfractured | FPGA: FTDI cable loopback, thumb drive boot sector, keyboard + mouse dongle under NuttX |
 | USB low-speed host | `usb_ls_host` | 24 | unfractured | FPGA: a low-speed keyboard enumerated and polled, key reports decoded |
-| 10BASE-T Ethernet transmitter | `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet under NuttX |
+| 10BASE-T Ethernet transmitter | `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet / wget under NuttX |
 | 10BASE-T Ethernet receiver | `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
 | CAN 2.0A transmitter | `can_tx` | 13 | one shard; pair with can_rx | simulation |
 | CAN 2.0A receiver | `can_rx` | 12 | one shard; pair with can_tx | simulation |
@@ -467,7 +466,7 @@ Current state of the layout candidate (run `rs2_fix`: `rs2`, LibreLane 3.1.0, th
 | Check | Result |
 | --- | --- |
 | RTL suite | 145 of 145 pass (8 CPU, 1 program, 2 UART, 132 PRISM, 1 CFGMEM, 1 gamepad) |
-| Gate-level suite | 8 of 8 CPU / basic tests; PRISM suite 118 pass, 10 skipped by design (white-box), 0 fail |
+| Gate-level suite | 8 of 8 CPU / basic tests; PRISM suite on the submitted netlist: 132 tests, 119 pass, 13 skipped by design (white-box), 0 logic failures; logs in `test/gate_level/` |
 | DRC, LVS, antenna | 0 errors each |
 | Power grid | all VPWR and VGND shapes connected |
 | Timing, 14.5 ns clock with 5 % derate | meets at the typical (+0.60 ns) and fast corners (hold +0.07 ns); the slow corner (1.08 V, 125 C) misses setup by 7.3 ns |
@@ -475,7 +474,7 @@ Current state of the layout candidate (run `rs2_fix`: `rs2`, LibreLane 3.1.0, th
 The firmware tests were last run at gate level on the previous layout, not
 on this one.
 
-Fifteen chromas have run on the FPGA against real hardware: the table in
+Sixteen chromas have run on the FPGA against real hardware: the table in
 [The chroma library](#the-chroma-library) names what each one talked to,
 and [docs/chroma_verification_log.md](docs/chroma_verification_log.md)
 records every session.

@@ -458,3 +458,50 @@ runs/rs2_fix/final; pushed as the corrected candidate.
   sdadc2, prbs pair, mfm_flux / play / dec; cnt_paths in the unit table): 42 sections.  Gate-level lines:
   sddac / sdadc / prbs say "see the current run" until the local GL run on the submitted netlist ends
   (they were not in the rs2 GL log); mfm*, sddac2, sdadc2 are the white-box skips.
+- SPI / QSPI master on the board (user: on-board W25Q128 target flash enabled, EN_QSPI + JP_TGT_CS, JP_QSPI_IO1
+  open): new program test/programs/spi (console mode).  Two hours of "flash answers 00" + a GPIO line test
+  that only saw IO0 follow (TinyQV's GPIO does not drive uo5..7, so the test could not wiggle the others: a
+  red herring).  The Saleae (CH0-3 lanes, CH4 SCLK, CH5 CS, saleae_capture.py + a CS-framed decoder in the
+  scratchpad) showed MOSI `00 9f 00 00`: host bit 0 raised BEFORE the command byte was pushed -> START popped
+  an empty FIFO B -> a 00 went out first.  Same shape in the page program (pushing while the FSM ran parked
+  it at 5 bytes).  Fixed: first bytes before the host bit, the whole frame in FIFO B (SRAM) before it opens.
+  Then everything passes: JEDEC EF 40 18, status 02/02, unique ID, 03h = 0Bh = 6Bh (quad data phase),
+  erase + 64-byte page program read back on one lane and four, SCLK 30/15/7.5 MHz; 755 frames, 0 failures.
+  Docs: README (SPI row + library row, FPGA count 15 -> 16), chromas.md (glance, summary, section),
+  chroma_verification_log.md, info.md / prism.md row.  Uncommitted: test/programs/spi, test/spi.hex, docs.
+- Local GL run on the submitted netlist DONE (started 20:05 UTC, ~4.5 h): TESTS=132 PASS=119 FAIL=2 SKIP=11.
+  The 2 FAILs are test_sdadc / test_sddac: white-box Peek classes (dut.user_project.i_peripherals...) with no
+  gate-level skip guard -> AttributeError on the hierarchy probe, not a logic failure; guards added in test.py
+  (now 13 skips by design).  test_prbs, test_ps2_host_deb, test_cnt_paths, test_adpcm PASS (none were in the rs2
+  log).  Logs: test/gate_level/gl_prism.log + gl_prism_results.xml (git add -f, *.log is ignored).  README
+  verification table + chromas.md gate-level row / sddac / sdadc / prbs lines updated.
+- JP_QSPI_IO1 fitted (user): run clean again (751 frames).  Then the chroma was changed so a parked frame
+  resumes sending (EBh / 32h need the command on one lane and the address / data on four, in one frame):
+  compiler facts learnt the hard way: a state has 2 conditional legs (+ stay / INC), a 3rd leg is silently
+  dropped (only the last leg survives); state codes follow CASE ORDER, not the localparam values (a new state
+  written in the middle of the case renumbered everything after it: the table row for RX_D held NEXT3's
+  logic).  Result: NEXT_A -> NEXT2 -> NEXT3 -> NEXT_A ring, 17 states, NEXT3 last in the case; cocotb
+  asserts "parked" as state in (2, 4, 16); new 32h-shaped frame in test_spi_master (PASS); firmware
+  parked() = 3 states.  Board: all single / 6Bh paths still pass.  EBh / 32h FAIL with constant garbage:
+  Saleae shows IO2 / IO3 at the pull-up level; GPIO walk (needs GPIO_OUT_SEL = 0xC0 at 0x800000C: uo6 =
+  debug UART, uo7 = debug signal at reset!) moves IO0 / IO1 only; prism_test_routed.kicad_pcb: U10 gates 3
+  and 4 have A and OE swapped (pins 9/10, 12/13) = BOARD ERRATUM, rework needed (not in DESIGN.md yet, that
+  file is on branch prism-test-pcb).  test/programs/spi: QUAD_IN=1 (EBh / 32h tests, FIFO-B-on-flop-FIFO
+  variant), LINE_LOOP=1 lane walk for the rework check.  All uncommitted.
+- User reworked U10 (pins 9<->10, 12<->13), Arty re-programmed: lane walk 1/2/4/8, full spi run PASSES
+  incl. EBh, 32h, flop-FIFO 32h, sweep with EBh: 774 frames 0 failures.  (One firmware slip on the way: the
+  EBh read-back reused buf1 = the sweep's reference -> 9 bogus sweep FAILs, fixed.)  Docs updated: README
+  rows, chromas.md, info.md / prism.md, verification log "after the rework" table.
+- 2026-12-24 evening: the "SCLK to 30 MHz" was a FALSE POSITIVE (the sweep read address 0 = erased flash).
+  Real table (firmware sweep on programmed data): 2-flop inputs 7.5 MHz only; raw inputs (CFG0[19:18]=2)
+  15 MHz; 30 MHz one bit late on the FPGA (round trip 35-65 ns: unconstrained FPGA I/O routing + flash 6-7 ns; the 2-flop sync is the design's own, on silicon too; silicon ~15 ns).
+  Docs corrected (README rows, chromas.md, info/prism.md, verification log section).
+- NuttX QSPI lower half: arch/risc-v/src/tinyqv/tinyqv_qspi.c + tinyqv_qspi.h + tinyqv_spi_chroma.c,
+  Kconfig TINYQV_QSPI (+FLASH_PART_KB, RAWBLOCK), bringup w25qxxxjv -> partition 2 MB -> smart -> SmartFS
+  /mnt/flash, configs/flash defconfig, README section.  TinyQV trap: misaligned lh returns rotated bytes ->
+  CONFIG_SMARTFS_ALIGNED_ACCESS.  NSH_MAXARGUMENTS 12 (time "cmd" quoting).  SMARTFS_MAXNAMLEN 32 for fstest.
+  Results at 15 MHz: mksmartfs, mount, echo/cat/mkdir/cp, survive reboot; dd 64 KB write 7.8 s, read 1.4 s.
+  (SmartFS: the user wrote it in 2014.)  All uncommitted (nuttx + apps untouched, design repo docs).
+- 2026-12-24: chroma_i2c_master SCL/SDA swapped (SDA = line A uo1/ui2, SCL = line B uo2/ui0) so the user's 128x64 OLED (GND VCC SCL SDA) plugs into J_I2C (GND VPU SDA SCL); I2cSlave model got scl_out/sda_out; test_i2c_master re-run; docs (chromas.md, prism_interface.md). i2c_slave chroma keeps the board's native order.
+- 2026-12-24 night: SCLK 30 MHz read question settled. Saleae: flash+board 4-8 ns. Vivado routed paths: cnt60 9.5 out + 21.3 in; constrained build qspi60 8.8 + 18.7 (board still fails 30 MHz); third build stopped by the user (FPGA has proved the chroma). Chip STA (rs2 netlist, OpenSTA, false path lifted): SCLK reg->port 2.7 typ, ui_in[2]->comm D 8.1 typ / 13.0 slow; TT mux round trip 20 ns (sky130 TT3.5 measurement, nothing for IHP) => 15 MHz is the dependable read speed on the chip too; 30 MHz = sample-shift chroma variant (not done). Docs/README/NuttX/memory corrected. The experiment xdc is in the scratchpad only; prism_arty.xdc restored, cnt60 bitstream reloaded.
+- 2026-12-24 night: I2C master on the OLED (test/programs/i2c): worked first time at 100 kHz (display shows the picture, 98 ms per 1026-byte frame); NAK/read right only at 20 kHz = the board's 1 nF PS/2 debounce cap on line A's read-back (10 us); user confirmed the cap. 400 kHz writes ok at VPU 3V3, false NAKs at 5V. Bus recovery frame added. Docs updated (log, chromas.md, README, info/prism.md).
