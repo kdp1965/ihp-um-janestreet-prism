@@ -105,7 +105,7 @@ PRISM, and the stretch goals have run against real equipment.
 | --- | --- | --- |
 | UART | `uart_tx`, `uart_rx`: 8N1 with a CRC-8 trailer, one shard each, so a full duplex port fits in one PRISM | simulation, both directions and a loopback; FPGA: echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors |
 | SPI | `spislave`; `spi_master` in single or quad lane, with a read count and a dummy byte | simulation; FPGA: the master read, erased and programmed the test board's W25Q128 flash on one lane and on four (03h, 0Bh, 6Bh, EBh Quad I/O, 02h, 32h quad program), SCLK 15 MHz on the FPGA board (30 MHz clocks out; reads at 30 MHz would need a later sample point: the flash, the Tiny Tapeout mux and the pads use up the one-period budget on the chip too) |
-| I2C | `i2c_master` with repeated start and byte reads; `i2c_slave` on the edge sampler | simulation; FPGA: the master drove and read back an SSD1306 OLED on the test board (100 kHz writes, 20 kHz reads: the board filters the SDA read-back) |
+| I2C | `i2c_master` with repeated start and byte reads; `i2c_slave` on the edge sampler | simulation; FPGA: the master drove and read back an SSD1306 OLED on the test board at 20, 100 and 400 kHz, every check passing (271 frames, 0 failures) |
 | USB low speed | `usb_ls`, a 1.5 Mb/s device: tokens, DATA, ACK / NAK, CRC-16 | FPGA: enumerated by a Mac, a shell served over vendor requests |
 | 10 Mbit Ethernet | `eth_tx` and `eth_rx` together, one shard each: 10BASE-T with link pulses, Manchester both ways, frames of 1.5 KB through the SRAM FIFOs and the DMA | FPGA: frames on a LAN switch, DHCP, ping, telnet and wget under NuttX |
 
@@ -394,7 +394,7 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | UART receiver, 8N1 with CRC-8 | `uart_rx` | 5 | one shard | FPGA: as `uart_tx`, every byte received up to 3 Mbaud |
 | SPI slave with CRC-8 | `spislave` | 7 | one shard | simulation |
 | SPI / QSPI master, single or quad lane | `spi_master` | 17 | unfractured | FPGA: the test board's W25Q128 flash on one lane and four (ID, reads 03h / 0Bh / 6Bh / EBh, erase, page programs 02h / 32h), SCLK 7.5 and 15 MHz (30 MHz reads sample a bit early: the one-period read budget is used up by the flash, the mux and the pads), 739 frames, 0 errors at 15 MHz; NuttX QSPI lower half + SmartFS on it |
-| I2C master | `i2c_master` | 25 | unfractured | FPGA: an SSD1306 128 x 64 OLED on the test board (init, frame buffer as one 1026-byte frame, status read back), 100 kHz writes, 20 kHz reads (the board's read-back filter) |
+| I2C master | `i2c_master` | 25 | unfractured | FPGA: an SSD1306 128 x 64 OLED on the test board (init, frame buffer as one 1026-byte frame, status read back) at 20, 100 and 400 kHz, 271 frames, 0 failures |
 | I2C slave | `i2c_slave` | 13 | unfractured | simulation |
 | 1-Wire master | `onewire` | 16 | unfractured | simulation |
 | WS2812 LED driver | `ws2812` | 8 | one shard | simulation |
@@ -416,7 +416,7 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | MIL-STD-1553B remote terminal, transmitter | `m1553_tx` | 13 | fractured pair with m1553_rx | simulation |
 | JTAG master | `jtag_master` | 14 | unfractured | simulation |
 | ARM SWD host | `swd_host` | 20 | unfractured | simulation |
-| PS/2 host | `ps2_host` | 16 | one shard | FPGA: mouse on the test board, 1059 packets with 0 errors once a 1 nF capacitor sits on the CLK input; without it DATA-to-CLK crosstalk on the board lost a frame in four, which `ps2_host_deb` cures in the chroma instead |
+| PS/2 host | `ps2_host` | 16 | one shard | FPGA: mouse on the test board, 1059 packets with 0 errors while a 1 nF capacitor sat on the CLK input; without it DATA-to-CLK crosstalk on the board loses a frame in four, which `ps2_host_deb` cures in the chroma instead (the capacitor is gone again: it filtered the I2C read-back) |
 | PS/2 host, debounced CLK | `ps2_host_deb` | 24 | unfractured | FPGA: mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 |
 | SpaceWire transmitter | `spw_tx` | 15 | one shard; link with spw_rx | simulation |
 | SpaceWire receiver | `spw_rx` | 15 | one shard; link with spw_tx | simulation |

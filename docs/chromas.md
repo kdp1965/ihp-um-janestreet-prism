@@ -86,7 +86,7 @@ tests.  The README's chroma library table carries the same column.
 | [m1553_tx](#m1553_rx-and-m1553_tx) | MIL-STD-1553B RT, transmit | fractured pair | `test_m1553`, `test_m1553_rate` | not yet run |
 | [jtag_master](#jtag_master) | JTAG controller | unfractured | `test_jtag_master` | not yet run |
 | [swd_host](#swd_host) | ARM SWD host | unfractured | `test_swd_host` | not yet run |
-| [ps2_host](#ps2_host) | PS/2 host port | one shard | `test_ps2_host` | mouse on the test board: 1059 packets, 0 errors with 1 nF on CLK (2026-12-24); one frame in four lost without it (2026-12-22) |
+| [ps2_host](#ps2_host) | PS/2 host port | one shard | `test_ps2_host` | mouse on the test board: 1059 packets, 0 errors with 1 nF on CLK (2026-12-24); one frame in four lost without it (2026-12-22, and again since the capacitor came off on 2026-12-25: use `ps2_host_deb`) |
 | [ps2_host_deb](#ps2_host_deb) | PS/2 host port, CLK edges qualified | unfractured | `test_ps2_host_deb` | mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 (2026-12-22) |
 | [spw_tx](#spw_tx) | SpaceWire transmit | one shard | `test_spw_tx`, `test_spw_tx_fractured`, `test_spw_link` | not yet run |
 | [spw_rx](#spw_rx) | SpaceWire receive | one shard | `test_spw_rx`, `test_spw_link` | not yet run |
@@ -247,11 +247,13 @@ stretching and no arbitration.
   one address: a write, a read, a write then repeated-START read, and NAKs
   from an absent slave.
 - Gate level: passed.
-- FPGA, test board (2026-12-24): an SSD1306 128 x 64 OLED on J_I2C, program
-  `test/programs/i2c`: init, status read, 1026-byte frame-buffer frames, 40
-  animation frames at 20 / 100 / 400 kHz; writes right at every speed, ACK /
-  NAK and reads right at 20 kHz only because the board filters line A's
-  read-back with 1 nF (PS/2 debounce): see the log.
+- FPGA, test board (2026-12-24 and 25): an SSD1306 128 x 64 OLED on J_I2C,
+  program `test/programs/i2c`: init, status read, 1026-byte frame-buffer
+  frames, 40 animation frames at 20 / 100 / 400 kHz.  Every check passes at
+  every speed (271 frames, 0 failures) since the 1 nF PS/2 debounce
+  capacitor came off line A on 2026-12-25; with it the board filtered the
+  SDA read-back and ACK / NAK and reads were right at 20 kHz only: see the
+  log.
 
 ## i2c_slave
 
@@ -871,7 +873,9 @@ into.
   transition.  Two fixes, both verified: `ps2_host_deb` qualifies CLK edges
   in the chroma (0 errors, 2026-12-22); a 1 nF capacitor from the CLK input
   to ground lets this chroma run unchanged (2026-12-24: 1059 packets, 3185
-  bytes, 0 errors in 40 s).
+  bytes, 0 errors in 40 s).  The capacitor was removed again on 2026-12-25
+  (it filtered the I2C read-back on the same line), so on the board as it is
+  PS/2 means `ps2_host_deb`.
 
 ## ps2_host_deb
 

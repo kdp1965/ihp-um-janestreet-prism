@@ -781,6 +781,12 @@ against 34 bytes and 8 errors for `ps2_host`.
 of movement: 3185 bytes, 1059 packets, 0 errors.  The crosstalk was the
 board's; either fix is enough.
 
+### 2026-12-25
+
+The capacitor came off again: on the same line it filtered the I2C
+master's SDA read-back (below).  PS/2 on the board is `ps2_host_deb` from
+here on; this chroma needs the capacitor.
+
 ## UART pair (chroma_uart_tx + chroma_uart_rx) against a USB-to-serial adapter
 
 ### 2026-12-24
@@ -1000,3 +1006,26 @@ it gets clocks, so the program starts with a 9-clock read frame to an
 absent address (bus recovery); and most SSD1306 modules do answer the
 status read (0x41 with the display off, 0x01 on).  I2C master: 228
 frames, 0 failures at 20 and 100 kHz.
+
+### 2026-12-25
+
+After the bench was off overnight the module came up wedged: it ACKed
+every byte and NAKed a wrong address, but the status byte stayed 0x41
+after display on and nothing showed; a power cycle of the module alone
+cured it (the program's `DIAG=1` build loops a panel test at 20 kHz with
+the status after each step for this).  At 400 kHz the frames then NAKed
+around byte 130, the first all-ones border column of page 1: after a
+byte of ones the filtered read-back had not fallen when the chroma
+sampled the slave's ACK, 2.5 us into it.  The 1 nF was removed from line
+A (`prism_arty_cnt60.bit`, JP_VPU 3V3):
+
+| SCL | wrong address | status read | 1026-byte frame | 40 animation frames |
+|---|---|---|---|---|
+| 20 kHz | NAK seen | 41 off, 01 on | 470 ms | 471 ms each |
+| 100 kHz | NAK seen | 41 off, 01 on | 98 ms | 99 ms each |
+| 400 kHz | NAK seen | 41 off, 01 on | 29 ms | 29 ms each |
+
+271 frames, 0 failures; the ACK and read side is right at every speed.
+The program's final picture is now drawn after a full re-init at
+100 kHz (a frame NAKed at a faster speed had left the module half
+configured) and the text lines moved up inside the border.
