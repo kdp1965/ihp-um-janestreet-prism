@@ -11,6 +11,12 @@ output and configuration bit, see the datasheet, [info.md](info.md).  The
 authoritative description of each chroma is the comment at the top of its
 source file.
 
+Every chroma also exists as OCaml / Hardcaml source in
+[chromas_hardcaml/](../chromas_hardcaml/README.md), compiled by the
+Hardcaml compiler of the `hardcaml-prism` repository into the same table
+files; `make equiv` there proves the two tables of every chroma cycle
+equivalent.
+
 ## How to read the entries
 
 **Pins.**  `ui_in[n]` is PRISM input n and `uo_out[n]` an output pin.  A
@@ -21,6 +27,16 @@ and outputs by its pin-routing word, so both can be moved.
 FIFO, so two such chromas can run at once with PRISM fractured.
 "Unfractured" means it uses shard 0 with both FIFOs: FIFO B (written by the
 host) for bytes to send and FIFO A (read by the host) for bytes received.
+
+**Checking a chroma.**  `make -C chromas lint` (or `python3
+chromas/chroma_check.py chroma_<name>.v`) parses every chroma's source and
+its compiled table and reports what the compiler does not: states with
+more than two transition legs (spilled into an extra row, which renumbers
+the states after it), localparam values that differ from the compiler's
+row numbers, conditions whose inputs never reached a mux, `cond_out` set
+inside a transition leg, FIFO pushes closer than the latch rows allow, and
+outputs used without their CFG0 enable.  It also prints the inputs,
+outputs, CFG0 flags and pins the chroma uses.
 
 **Verification.**  Each entry lists three levels:
 

@@ -1,0 +1,12 @@
+; one executable per chroma: ./_build/default/<name>.exe <tinyqv32.cfg> <outdir>
+; writes chroma_<name>.{tab,py,c,lst} like yosys-prism does.
+(executables
+ (names adpcm can_rx can_tx cnt_paths const_tab count3 counter edge encoder 
+  eth_rx eth_tx fifo_loop gpio24 hdlc_rx hdlc_tx i2c_master i2c_slave 
+  jtag_master lin_slave m1553_rx m1553_tx mfm_dec mfm_flux mfm_play 
+  onewire pio prbs_chk prbs_gen ps2_host_deb ps2_host sdadc sdadc2 
+  sddac sddac2 spi_master spislave spw_fct_stub spw_rx spw_tx swd_host 
+  uart_rx uart_tx usb_fs_host usb_fs usb_ls_host usb_ls vga_ln vga_px 
+  ws2812)
+ (libraries prism_chroma hardcaml core stdio)
+ (preprocess (pps ppx_jane)))

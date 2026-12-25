@@ -23,3 +23,5 @@ tt/
 test/programs/*/obj*/
 test/results_*.xml
 __pycache__/
+chromas_hardcaml/_build/
+chromas_hardcaml/out/
