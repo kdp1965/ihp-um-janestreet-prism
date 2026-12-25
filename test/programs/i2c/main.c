@@ -20,9 +20,12 @@
  * interrupt, host bit 0 = 0 returns it to IDLE.  A NAK aborts the frame
  * with a STOP and leaves the unsent bytes in FIFO B.
  *
- * Result 2026-12-24 (JP_VPU 5V): the module ACKs, writes right at 20, 100 and
- * 400 kHz (the display shows the picture; 1026 bytes in 470 / 98 / 28 ms),
- * reads and NAK detection right at 20 kHz only (status 41 / 01), see below.
+ * Result 2026-12-25 (JP_VPU 3V3, the line A capacitor removed): every check
+ * passes at 20, 100 and 400 kHz, 271 frames, 0 failures; the 1026-byte frame
+ * takes 470 / 98 / 29 ms; a wrong address NAKs and the status byte reads
+ * 41 (off) / 01 (on) at every speed.  On 2026-12-24, with the 1 nF still on
+ * line A, writes worked at all three speeds but ACK / NAK and reads were
+ * right at 20 kHz only, see below.
  *
  * What this program does, on TinyQV's console UART:
  *   1. probe: a frame with only the address; a NAK means no module
@@ -33,11 +36,14 @@
  *   5. ANIM frames of a moving box, the time per frame printed
  *   6. all of it at 20 kHz, 100 kHz (HALF) and 400 kHz (HALF 50)
  *
- * The test board reads line A back through 10 k and a 1 nF capacitor (the
- * PS/2 CLK debounce), a 10 us time constant: the chroma sees ACK / NAK and
- * read data right below about 20 kHz; writes work at 400 kHz regardless
- * (the module does not need the read-back).  SCOPE=1 prints the lines as
- * the PRISM sees them.
+ * The test board reads line A back through 10 k and a BAT54S clamp.  Until
+ * 2026-12-25 a 1 nF (the PS/2 CLK debounce) sat on that node, a 10 us time
+ * constant: the chroma then saw ACK / NAK and read data right only below
+ * about 20 kHz, and at 400 kHz a slave ACK after a byte of ones read as a
+ * NAK (the frame aborted around byte 130, the first all-ones border column
+ * of page 1); writes worked regardless, the module does not need the
+ * read-back.  The capacitor is gone (PS/2 uses chroma_ps2_host_deb instead).
+ * SCOPE=1 prints the lines as the PRISM sees them.
  *
  * Board: the OLED on J_I2C, JP_OD_A and JP_OD_B fitted, JP_VPU at 3V3 or
  * 5V (the module's VCC is VPU), the ui0 row on its OD_B position and the
@@ -68,6 +74,9 @@ extern const uint32_t chroma_i2c_master_pinmuxReg;
 #define SCOPE                   0                          /* 1: print the two lines as the PRISM sees them, 10 kHz frames */
 #endif
 #ifndef ANIM
+#ifndef FILTERED_A
+#define FILTERED_A              0                          /* 1: line A's read-back is RC filtered (the board before 2026-12-25): a NAK is expected only at 20 kHz */
+#endif
 #ifndef DIAG
 #define DIAG                    0                          /* 1: the panel diagnostic at 20 kHz instead of the test (make DEFS=-DDIAG=1) */
 #endif
@@ -356,12 +365,12 @@ static bool run_speed(void)
        (the ui2 row not on its OD_A position, or no module and no pull-up) */
     uint8_t wrong[] = { (ADDR ^ 0x11) << 1, 0x00 };
     rc = transaction(wrong, 2, 0, 0);
-    /* the test board reads line A back through 10 k and a 1 nF PS/2 debounce capacitor (10 us):
-       the ACK sample, two phases after the master releases SDA, sees the NAK only when a phase
-       is longer than about 15 us, i.e. below ~20 kHz; writes are not affected */
-    verdict(half >= 1000 ? "a wrong address NAKs (SDA read-back works)"
+    /* with a filter on the read-back (the 1 nF that was on line A until 2026-12-25) the ACK
+       sample, two phases after the master releases SDA, sees the NAK only when a phase is
+       longer than about 15 us, i.e. below ~20 kHz: FILTERED_A=1 expects that */
+    verdict(half >= 1000 || !FILTERED_A ? "a wrong address NAKs (SDA read-back works)"
                          : "a wrong address NAKs (expected to fail: the 1 nF on line A)", rc == -1);
-    if (half < 1000 && rc != -1) n_fail--;
+    if (FILTERED_A && half < 1000 && rc != -1) n_fail--;
 
     rc = transaction(oled_off, sizeof oled_off, 0, 0);
     st = oled_status();
