@@ -68,6 +68,9 @@ extern const uint32_t chroma_i2c_master_pinmuxReg;
 #define SCOPE                   0                          /* 1: print the two lines as the PRISM sees them, 10 kHz frames */
 #endif
 #ifndef ANIM
+#ifndef DIAG
+#define DIAG                    0                          /* 1: the panel diagnostic at 20 kHz instead of the test (make DEFS=-DDIAG=1) */
+#endif
 #define ANIM                    40                         /* animation frames per speed */
 #endif
 #define CLK_HZ                  (CLK_MHZ * 1000000u)
@@ -297,10 +300,11 @@ static void draw_title(void)
     fb_clear();
     rect(0, 0, OLED_W, OLED_H, true);
     rect(2, 2, OLED_W - 4, OLED_H - 4, true);
-    text(10, 6, "PRISM I2C", 2);
-    text(7, 26, "SSD1306 OLED", 1);
-    text(7, 36, "TINYQV JANE ST", 1);
-    text(7, 46, "CHROMA 25 STATES", 1);
+    text(10, 6, "PRISM I2C", 2);                       /* rows 6..19 */
+    text(7, 24, "SSD1306 OLED", 1);                     /* three 5 x 7 lines at a pitch of 9: rows 24..48 */
+    text(7, 33, "TINYQV JANE ST", 1);
+    text(7, 42, "CHROMA 25 STATES", 1);                 /* the fourth line, rows 51..57, is the speed or the box;
+                                                           the inner border starts at row 60 */
 }
 
 /* ---- what the PRISM sees ------------------------------------------------- */
@@ -378,13 +382,13 @@ static bool run_speed(void)
     cputs("  status with the display on: "); if (st >= 0) put_hex((uint32_t)st, 2); else cputs("read failed"); cputs("\r\n");
     verdict("display on", rc == 0 && st >= 0);
 
-    /* a box running along the bottom, ANIM frames */
+    /* a box running along the fourth text line, ANIM frames */
     t0 = read_cycle();
     int bad = 0;
     for (int f = 0; f < ANIM; f++) {
-        fill(4, 56, OLED_W - 8, 5, false);
+        fill(4, 52, OLED_W - 8, 5, false);
         int x = 4 + (f * (OLED_W - 8 - 12)) / (ANIM - 1);
-        fill(x, 56, 12, 5, true);
+        fill(x, 52, 12, 5, true);
         if (!oled_show()) bad++;
     }
     t = elapsed(t0);
@@ -426,18 +430,58 @@ int main(void)
     prism_write(PRISM_REG_CONST, (ADDR << 1) | 1);
     n_frames = 0; n_fail = 0;
 
+#if DIAG
+    /* DIAG=1: the panel itself, at 20 kHz, three seconds a step, the status byte after
+       each: init, every pixel on (0xA5, independent of the RAM), display on, the RAM
+       again with the picture, inverted, normal.  Tells the charge pump / panel from the
+       command path when the module ACKs but shows nothing. */
+    {
+        static const uint8_t all_on[] = { ADDR << 1, 0x00, 0xA5 }, ram[] = { ADDR << 1, 0x00, 0xA4 };
+        static const uint8_t inv[]    = { ADDR << 1, 0x00, 0xA7 }, norm[] = { ADDR << 1, 0x00, 0xA6 };
+        static const uint8_t pump[]   = { ADDR << 1, 0x00, 0x8D, 0x14, 0xAF };
+#define STEP(what, frame) do { int r = transaction(frame, sizeof frame, 0, 0); int s_ = oled_status(); \
+        cputs("  DIAG " what ": rc "); put_dec((uint32_t)(r + 2)); cputs(" (2 = ok), status "); \
+        if (s_ >= 0) put_hex((uint32_t)s_, 2); else cputs("read failed"); cputs("\r\n"); \
+        for (uint32_t t0 = read_cycle(); elapsed(t0) < 3000 * MS_CYCLES; ) ; } while (0)
+        half = 1000;
+        prism_write(PRISM_REG_PRELOAD, half - 1);
+        for (;;) {
+        cputs("DIAG at 20 kHz, 3 s per step, repeating: watch the panel\r\n");
+        STEP("init sequence", oled_init);
+        STEP("all pixels on (0xA5)", all_on);
+        STEP("display on (0xAF)", oled_on);
+        STEP("charge pump on + display on (0x8D 0x14 0xAF)", pump);
+        draw_title(); text(7, 51, "DIAG 20 KHZ", 1); oled_show();
+        STEP("RAM content (0xA4) after the picture", ram);
+        STEP("inverted (0xA7)", inv);
+        STEP("normal (0xA6)", norm);
+        STEP("display off (0xAE)", oled_off);
+        STEP("display on (0xAF)", oled_on);
+        cputs("DIAG END\r\n");
+        }
+    }
+#endif
+
     half = 1000;                                         /* 20 kHz: slow enough for the board's filtered read-back */
     bool present = run_speed();
     if (present) {
         half = HALF;
         run_speed();
+        uint32_t fail_before = n_fail;
         half = 50;                                       /* 400 kHz */
         run_speed();
+        bool ok400 = n_fail == fail_before;
+        /* the final picture, at 100 kHz after a full re-init: a frame NAKed at a faster
+           speed can leave the module half configured or off (the init sequence starts
+           with display off), and a frame sent into that shows nothing */
         half = HALF;
         prism_write(PRISM_REG_PRELOAD, half - 1);
+        int rc = transaction(oled_init, sizeof oled_init, 0, 0);
         draw_title();
-        text(7, 56, "100 KHZ AND 400 KHZ", 1);
-        oled_show();
+        text(7, 51, ok400 ? "100 KHZ AND 400 KHZ" : "100 KHZ ONLY", 1);
+        bool shown = oled_show();
+        int rc_on = transaction(oled_on, sizeof oled_on, 0, 0);
+        verdict("final picture at 100 kHz (re-init, frame, display on)", rc == 0 && shown && rc_on == 0);
     }
     cputs("I2C END frames "); put_dec(n_frames); cputs(" failures "); put_dec(n_fail); cputs("\r\n");
     while (1) ;
