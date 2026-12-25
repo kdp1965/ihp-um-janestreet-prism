@@ -32,7 +32,7 @@ CFG     := tinyqv32.cfg
 SRCS    := $(sort $(wildcard chroma_*.v))
 CHROMAS := $(SRCS:.v=)
 
-.PHONY: all check clean yosys yosys_fetch stew-map $(CHROMAS)
+.PHONY: all check lint clean yosys yosys_fetch stew-map $(CHROMAS)
 # output/%.py is a prerequisite of the test copy and made by a pattern rule:
 # without this make would treat it as intermediate and delete it after the copy
 .SECONDARY:
@@ -84,3 +84,9 @@ yosys_fetch:
 	git clone --recursive https://github.com/kdp1965/yosys-prism $(YOSYS_DIR); fi
 
 # vim: noet
+
+# Static check of every chroma against its compiled table (chroma_check.py):
+# leg counts and spills, state codes vs localparams, dropped conditions,
+# cond_out inside legs, FIFO push spacing, CFG0 enables.  Exit 1 on an ERROR.
+lint:
+	python3 chroma_check.py --all -q --no-info

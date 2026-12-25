@@ -63,19 +63,19 @@ loaded protocol is called a **chroma**, and each of PRISM's two halves is a
 
 ## Why it exists
 
-A microcontroller talks to the world through fixed peripherals: so many
-UARTs, so many SPI ports.  When a design needs a protocol the part does
+A microcontroller talks to the world through fixed peripherals: UARTs, SPI ports, I2C.
+When a design needs a protocol the part does
 not have, the choices are bit-banging in software, which is slow and has
 poor timing, or an FPGA, which is a different class of part.
 
-PRISM sits between the two.  It is not general logic: it is one state
-machine with a fixed, protocol-shaped datapath around it (counters, a
-shifter, FIFOs, a CRC unit).  That is far cheaper than an FPGA fabric, and
+PRISM sits between the two.  It is not general logic: it is a state
+machine with a fixed, "protocol-shaped" datapath around it (counters, a
+shifter, FIFOs, a CRC unit, etc.).  That is far cheaper than an FPGA fabric, and
 it is enough for most serial protocols, because most of them are a state
 machine that shifts bits, counts them and checks them.
 
 The hardware does the per-bit and per-byte timing.  Software does
-everything above that: it loads the protocol, fills and drains the FIFOs,
+everything above that: it loads the protocol, fills and drains the FIFOs (or let's DMA do it),
 and answers an interrupt per byte or per frame.
 
 ## What is on the chip
@@ -116,12 +116,11 @@ the library is the subject of the next section.
 
 ## Protocols the chip was not designed for
 
-One question the competition asks is to show feature the architecture makes possible
+One question the competition asks is to show features the architecture makes possible
 that was not mentioned.  PRISM's answer is in its own history.  The datapath was shaped
 around the first chromas written for it on day: a UART transmitter, an SPI slave, a WS2812 LED driver,
-a quadrature encoder and a shift-register GPIO expander.  Everything else,
-the rest of the brief included, was added by writing another chroma, and each new
-chroma either ran on the hardware as it stood or asked for one more
+a quadrature encoder and a shift-register GPIO expander.  Everything else was added by writing
+another chroma, and each new chroma either ran on the hardware as it stood or asked for one more
 datapath feature, which then stayed and served the protocols after it.  
 
 The library holds 49 chromas.  Seven are unit tests of the hardware; the
