@@ -1,7 +1,7 @@
 {
-  "gds": "/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-wt-cnt/macros/CALVIN_FL/tt_um_pettit_calvin.gds",
+  "gds": "tt_um_pettit_calvin.gds",
   "cell": "tt_um_pettit_calvin",
-  "lef": "/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-wt-cnt/macros/CALVIN_FL/tt_um_pettit_calvin.lef",
+  "lef": "tt_um_pettit_calvin.lef",
   "origin": [
     16.3,
     604.8

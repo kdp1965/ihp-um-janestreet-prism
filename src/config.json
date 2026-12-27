@@ -15,7 +15,7 @@
       "+OpenROAD.ResizerTimingPostGRT": "Project.RerouteAndRepairGuides"
     }
   },
-  "//runs": "The notes behind these values (every harden from txdma_rsz to the promoted rs2: what changed, why, and the numbers) are in docs/hardening.md, section Run notes; the exact recipe of each run is its src/config_merged_<run>.json",
+  "//runs": "The notes behind these values (every harden from txdma_rsz to the promoted rs2: what changed, why, and the numbers) are in docs/hardening.md, section Run notes; this file is the promoted run's recipe, and tt_tool.py merges it with info.yaml and the tile template into src/config_merged.json for the flow",
   "//1": "pdngen's connectivity check runs before flow.py's stripe step bridges the macro pins; LVS is the verdict",
   "PL_TARGET_DENSITY_PCT": 58,
   "CLOCK_PERIOD": 14.5,

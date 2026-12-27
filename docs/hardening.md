@@ -44,7 +44,7 @@ stripes land on the SRAM's own supply columns.  With `FP_PDN_VOFFSET` 6.15
 the first VPWR stripe is at 9.03 um; an SRAM goes at x = 3.36 + 11.24i um
 on a row boundary (n x 3.78 um).  The promoted layout (`rs2`) builds with
 LibreLane 3.1.0 through `tools/harden_cnt310.sh <tag>` (the Docker image,
-the patched package, `src/config_merged_<tag>.json`), see
+the patched package, the merged configuration of the tag), see
 [notes/librelane31_recipe.md](notes/librelane31_recipe.md).
 
     git clone -b cmos-8x4 https://github.com/kdp1965/tt-support-tools tt   # once
@@ -84,10 +84,10 @@ OpenROAD GUI, or the GDS in KLayout (both come from the nix shell):
 ## Run notes
 
 The hardens behind the promoted layout, oldest first, as they were kept
-beside the values in `src/config.json` until 2026-12-24.  The exact
-recipe of each run is its `src/config_merged_<run>.json`; the day-by-day
-account is in `docs/notes/` (librelane31_recipe.md, the session logs) and
-the memory of the chip art's runs in [chip_art.md](chip_art.md).  The
+beside the values in `src/config.json` until 2026-12-24.  `src/config.json`
+is the promoted run's recipe (the run's own `resolved.json` holds every
+variable the flow saw); the day-by-day account is in `docs/notes/` (librelane31_recipe.md, the
+session logs).  The
 configuration's own `//` comments now only explain the values they sit
 beside.
 
@@ -148,8 +148,7 @@ were Metal2 shorts there): spread it into the 0.55 column on its left
 
 ### t31_cand4 (2026-12-17): the first 3.1 route that closed
 
-the 3.1 route that closed, runs/t31_cand4 (2026-12-17; the exact recipe is
-src/config_merged_t31_cand4.json): top-left 75 %, the SRAM channel 85 %, the
+the 3.1 route that closed, runs/t31_cand4 (2026-12-17): top-left 75 %, the SRAM channel 85 %, the
 right strip 70 % (at 85 % the CFGMEM read muxes piled into the column's
 mouth at x 1350-1360, y 540-590), the register-file column 56 %, and 60 %
 over the SRAM channel's mouth (x 420-537, y 192-345: util 0.876 and the
@@ -158,8 +157,7 @@ antenna repair, signoff clean, GL regression 0 failures, typ setup +0.635 ns
 
 ### t31_60a (2026-12-19): the 60 MHz RTL and the fast-corner hold
 
-t31_60a (2026-12-19, the 60 MHz RTL, the exact recipe is
-src/config_merged_t31_60a.json): the fast-corner hold missed by 5-9 ps on
+t31_60a (2026-12-19, the 60 MHz RTL): the fast-corner hold missed by 5-9 ps on
 one SH[1].pop_w path in t31_60 / t31_60h because the post-GRT hold repair
 refuses a path whose setup slack is negative at any loaded corner, and the
 slow corner is negative here; the 3.1 resizers load every STA corner
@@ -169,8 +167,7 @@ typ -4.9 ns); margin 0.08 gave fast hold +0.004 on the extracted parasitics
 
 ### scr60 (2026-12-22): the USB full-speed RTL, the draw screen
 
-the usb-fs route that closed, runs/scr60 (2026-12-22; the exact recipe is
-src/config_merged_usbfs_scr60.json): the register-file screen at 60 % is the
+the usb-fs route that closed, runs/scr60 (2026-12-22): the register-file screen at 60 % is the
 draw lever (54 / 58 / 60 give different placements, 57 and 59 the same as
 their neighbours); a draw is screened after guide repair by counting the
 nets whose guides cross an SRAM routing wall (0 for every run that closed)
@@ -200,8 +197,7 @@ through the strip above it; the routing walls, the channel screen (now
 
 ### latch4_usb (2026-12-23, promoted)
 
-latch4_usb (2026-12-23, PROMOTED: local_build, the exact recipe is
-src/config_merged_latch4_usb.json): the latch4 recipe on the tracer second-
+latch4_usb (2026-12-23, PROMOTED: local_build): the latch4 recipe on the tracer second-
 trigger / change-only + USB low-speed RTL (301c64b).  SRAM-wall straddle
 count 1, GRT overflow 142 (scr60 11473: the latch arrays take the CFGMEM
 macros' routing walls away), GPL 1.285; the router closed at pass 48 after
@@ -211,7 +207,7 @@ and at 53 and 57 after the antenna repairs; 90764 instances, utilisation
 drop 0.46 mV); 14.5 ns derated: setup typ +0.601, fast +1.084, slow -6.714;
 hold fast +0.023, typ +0.229.  Gate level on final/nl: basic 8/8, PRISM 111
 pass / 3 netlist skips.  A spare draw with the channel screen at 83
-(config_merged_latch4_usb2.json) ended with 2 routing DRC errors at the pass
+(latch4_usb2) ended with 2 routing DRC errors at the pass
 limit.
 
 ### cnt4 (2026-12-24)
@@ -242,8 +238,8 @@ SRAM[1]'s lower-left corner (x 1130-1295.96, y 450-516.68: rs1's router
 plateau of 12-13 Metal2 violations sat at x 1190 y 500-510, 8 of them on one
 clock-tree net, in bins that were only 40-60 % utilised) to take standard-
 cell pin demand out of the corner; otherwise rs1, run in parallel as the
-spare draw.  PROMOTED 2026-12-24: local_build, the exact recipe is
-src/config_merged_rs2.json; the cnt-paths RTL (7dc29fe: counter paths, step
+spare draw.  PROMOTED 2026-12-24: local_build, the recipe that `src/config.json`
+carries; the cnt-paths RTL (7dc29fe: counter paths, step
 ROM, 49 chromas).  GRT overflow 1004, straddle 0, GPL as the cap; the router
 closed at pass 47 and at 55 / 60 after the antenna repairs; 91595 instances,
 utilisation 71.94 %; signoff clean (route DRC, antenna, LVS, KLayout full

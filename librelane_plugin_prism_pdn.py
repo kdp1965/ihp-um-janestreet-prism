@@ -234,6 +234,9 @@ class ChipArt(Step):
             return {}, {}
         import json as _json
         info = _json.load(open(self.config["CHIP_ART_JSON"]))
+        for k in ("gds", "lef"):                  # relative paths are relative to the art.json
+            if not os.path.isabs(info[k]):
+                info[k] = os.path.join(os.path.dirname(os.path.abspath(self.config["CHIP_ART_JSON"])), info[k])
         design = self.config["DESIGN_NAME"]
         views = {}
         done = []
