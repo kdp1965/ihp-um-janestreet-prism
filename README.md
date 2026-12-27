@@ -104,7 +104,7 @@ PRISM, and the stretch goals have run against real equipment.
 | Asked for | On PRISM | Verified |
 | --- | --- | --- |
 | UART | `uart_tx`, `uart_rx`: 8N1 with a CRC-8 trailer, one shard each, so a full duplex port fits in one PRISM | simulation, both directions and a loopback; FPGA: echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors |
-| SPI | `spislave`; `spi_master` in single or quad lane, with a read count and a dummy byte | simulation; FPGA: the master read, erased and programmed the test board's W25Q128 flash on one lane and on four (03h, 0Bh, 6Bh, EBh Quad I/O, 02h, 32h quad program), SCLK 15 MHz on the FPGA board (30 MHz clocks out; reads at 30 MHz would need a later sample point: the flash, the Tiny Tapeout mux and the pads use up the one-period budget on the chip too) |
+| SPI | `spislave`; `spi_master` in single or quad lane, with a read count and a dummy byte | FPGA: the slave echoed frames from an RP2350 master at up to 4 MHz with 0 errors; the master read, erased and programmed the test board's W25Q128 flash on one lane and on four (03h, 0Bh, 6Bh, EBh Quad I/O, 02h, 32h quad program), SCLK 15 MHz on the FPGA board (30 MHz clocks out; reads at 30 MHz would need a later sample point: the flash, the Tiny Tapeout mux and the pads use up the one-period budget on the chip too) |
 | I2C | `i2c_master` with repeated start and byte reads; `i2c_slave` on the edge sampler | simulation; FPGA: the master drove and read back an SSD1306 OLED on the test board at 20, 100 and 400 kHz, every check passing (271 frames, 0 failures) |
 | USB low speed | `usb_ls`, a 1.5 Mb/s device: tokens, DATA, ACK / NAK, CRC-16 | FPGA: enumerated by a Mac, a shell served over vendor requests |
 | 10 Mbit Ethernet | `eth_tx` and `eth_rx` together, one shard each: 10BASE-T with link pulses, Manchester both ways, frames of 1.5 KB through the SRAM FIFOs and the DMA | FPGA: frames on a LAN switch, DHCP, ping, telnet and wget under NuttX |
@@ -123,11 +123,11 @@ a quadrature encoder and a shift-register GPIO expander.  Everything else was ad
 another chroma, and each new chroma either ran on the hardware as it stood or asked for one more
 datapath feature, which then stayed and served the protocols after it.  
 
-The library holds 49 chromas.  Seven are unit tests of the hardware; the
-other 42 implement 29 protocols and functions, because a port's transmitter
+The library holds 50 chromas.  Seven are unit tests of the hardware; the
+other 43 implement 30 protocols and functions, because a port's transmitter
 and receiver, the two halves of the VGA display or the three floppy-disk
-chromas are separate files that work together.  Of those 29, five shaped
-the datapath on day one, 16 asked for a datapath feature, and eight needed
+chromas are separate files that work together.  Of those 30, five shaped
+the datapath on day one, 16 asked for a datapath feature, and nine needed
 nothing at all: they were written, compiled and tested against the RTL
 exactly as it was.  Three more are split: the UART receiver, the SpaceWire
 transmitter and the first sigma-delta converters needed nothing, while the
@@ -136,8 +136,10 @@ sampler clock mode and the second sigma-delta versions use the counter
 paths.  The table below lists all eleven.
 The hardware stopped evolving for its protocols on 2026-10-01, with two
 late additions in December (an NRZI mode of the bit recoverer for USB full
-speed, and the counter paths for arithmetic chromas), and every chroma in
-the library runs on the netlist of the final layout at gate level.
+speed, and the counter paths for arithmetic chromas), and every chroma
+with a pin-level test runs on the netlist of the final layout at gate level
+(the seven whose tests probe internal signals, the sigma-delta and MFM
+monitors, run at RTL only: `docs/evidence.md` grades each one).
 
 **Chromas that needed no change to the RTL**, eight whole protocols and
 the three halves.  "Leans on" names the datapath units they use.
@@ -384,7 +386,7 @@ takes shard 0 with both FIFOs; a pair is two chromas that run together, one
 per shard) and how far it has been verified.  Every chroma passes its RTL
 test and, where the test does not probe internal signals, the same test at
 gate level; "FPGA" means it has also run on the Arty A7 build against real
-hardware.  49 chromas (7 of them unit tests of the datapath), 13 verified on
+hardware.  50 chromas (7 of them unit tests of the datapath), 23 verified on
 the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 [docs/chroma_verification_log.md](docs/chroma_verification_log.md).
 
@@ -392,12 +394,12 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | --- | --- | ---: | --- | --- |
 | UART transmitter, 8N1 with CRC-8 | `uart_tx` | 10 | one shard | FPGA: echo pair with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors |
 | UART receiver, 8N1 with CRC-8 | `uart_rx` | 5 | one shard | FPGA: as `uart_tx`, every byte received up to 3 Mbaud |
-| SPI slave with CRC-8 | `spislave` | 7 | one shard | simulation |
+| SPI slave with CRC-8 | `spislave` | 7 | one shard | FPGA: echo to an RP2350 hardware SPI master, 0 errors at 100 kHz to 4 MHz, CRC-8 and RX FIFO checked |
 | SPI / QSPI master, single or quad lane | `spi_master` | 17 | unfractured | FPGA: the test board's W25Q128 flash on one lane and four (ID, reads 03h / 0Bh / 6Bh / EBh, erase, page programs 02h / 32h), SCLK 7.5 and 15 MHz (30 MHz reads sample a bit early: the one-period read budget is used up by the flash, the mux and the pads), 739 frames, 0 errors at 15 MHz; NuttX QSPI lower half + SmartFS on it |
 | I2C master | `i2c_master` | 25 | unfractured | FPGA: an SSD1306 128 x 64 OLED on the test board (init, frame buffer as one 1026-byte frame, status read back) at 20, 100 and 400 kHz, 271 frames, 0 failures |
 | I2C slave | `i2c_slave` | 13 | unfractured | simulation |
 | 1-Wire master | `onewire` | 16 | unfractured | simulation |
-| WS2812 LED driver | `ws2812` | 8 | one shard | simulation |
+| WS2812 LED driver | `ws2812` | 8 | one shard | FPGA: a 7-LED NeoPixel Jewel animated, every frame decoded right on a logic analyser, pulse widths in the datasheet windows |
 | Quadrature encoder | `encoder` | 5 | one shard | FPGA: EC11 rotary encoder on the test board, count-exact over eight revolutions |
 | 24-bit GPIO expander (74165 / 74595) | `gpio24` | 7 | one shard | simulation |
 | Logic analyser / waveform generator | `pio` | 5 | unfractured | simulation |
@@ -407,14 +409,14 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | USB low-speed host | `usb_ls_host` | 24 | unfractured | FPGA: a low-speed keyboard enumerated and polled, key reports decoded |
 | 10BASE-T Ethernet transmitter | `eth_tx` | 16 | one shard; pair with eth_rx | FPGA: frames on a LAN switch, DHCP / ping / telnet / wget under NuttX |
 | 10BASE-T Ethernet receiver | `eth_rx` | 4 | one shard; pair with eth_tx | FPGA: frames from a LAN switch, 41 of 41 CRC-correct |
-| CAN 2.0A transmitter | `can_tx` | 13 | one shard; pair with can_rx | simulation |
-| CAN 2.0A receiver | `can_rx` | 12 | one shard; pair with can_tx | simulation |
+| CAN 2.0A transmitter | `can_tx` | 13 | one shard; pair with can_rx | FPGA: 100 of 100 frames to a candleLight USB adapter at 500 kbit/s, echoed and decoded |
+| CAN 2.0A receiver | `can_rx` | 13 | one shard; pair with can_tx | FPGA: 100 of 100 frames from a candleLight USB adapter at 500 kbit/s, 0 CRC errors |
 | HDLC / SDLC transmitter | `hdlc_tx` | 11 | one shard | simulation |
 | HDLC / SDLC receiver | `hdlc_rx` | 10 | one shard | simulation |
 | LIN 2.x slave | `lin_slave` | 31 | unfractured | simulation |
 | MIL-STD-1553B remote terminal, receiver | `m1553_rx` | 13 | fractured pair with m1553_tx | simulation |
 | MIL-STD-1553B remote terminal, transmitter | `m1553_tx` | 13 | fractured pair with m1553_rx | simulation |
-| JTAG master | `jtag_master` | 14 | unfractured | simulation |
+| JTAG master | `jtag_master` | 14 | unfractured | FPGA: a Zynq XC7Z020's two TAPs enumerated, BYPASS and the ARM Debug Port power-up handshake, TCK to 10 MHz |
 | ARM SWD host | `swd_host` | 20 | unfractured | simulation |
 | PS/2 host | `ps2_host` | 16 | one shard | FPGA: mouse on the test board, 1059 packets with 0 errors while a 1 nF capacitor sat on the CLK input; without it DATA-to-CLK crosstalk on the board loses a frame in four, which `ps2_host_deb` cures in the chroma instead (the capacitor is gone again: it filtered the I2C read-back) |
 | PS/2 host, debounced CLK | `ps2_host_deb` | 24 | unfractured | FPGA: mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 |
@@ -427,6 +429,7 @@ the FPGA.  Details in [docs/chromas.md](docs/chromas.md) and
 | Sigma-delta DAC, PDM at 60 Mb/s | `sddac2` | 5 | one shard | FPGA: PDM at 60 Mb/s into the audio Pmod, spectra measured with a Saleae |
 | Sigma-delta ADC, RC integrator | `sdadc` | 2 | one shard | simulation |
 | Sigma-delta ADC, RC integrator, counted window | `sdadc2` | 6 | one shard | simulation |
+| I2S microphone receiver | `i2s_mic` | 10 | one shard | FPGA: an MSM261S4030H0 MEMS microphone at 46.875 kS/s, 24-bit samples into the FIFO, noise floor -78 dBFS, played tones recovered within 0.1 % |
 | PRBS-7 generator (BERT) | `prbs_gen` | 6 | one shard; pair with prbs_chk | simulation |
 | PRBS-7 error detector (BERT) | `prbs_chk` | 7 | one shard; pair with prbs_gen | simulation |
 | Floppy MFM flux capture | `mfm_flux` | 5 | one shard | simulation, on real KryoFlux / SCP flux captures |
@@ -455,8 +458,8 @@ chroma; the others cover what has been taken further so far.
 
 | Level | What runs | Where |
 | --- | --- | --- |
-| **1. RTL simulation** | 132 cocotb tests. Each loads a chroma through the CFGMEM loader exactly as software does, then drives the pins with a model of the other device (an I2C slave, a CAN node, a USB host, a JTAG TAP, a SpaceWire peer and so on) and checks the bytes and the timing. | `test/user_peripherals/prism/` |
-| **2. Gate-level simulation** | The same tests, unchanged, on the netlist of the layout. Ten that probe internal signals (a shard's state or FIFO pushes every clock) are skipped there. The run takes about 4.5 hours, longer than a GitHub job allows, so it is run locally by `test/gate_level/run_gl.sh` and its logs and cocotb results are committed in `test/gate_level/`. | same, with `GATES=yes` |
+| **1. RTL simulation** | 133 cocotb tests. Each loads a chroma through the CFGMEM loader exactly as software does, then drives the pins with a model of the other device (an I2C slave, a CAN node, a USB host, a JTAG TAP, a SpaceWire peer and so on) and checks the bytes and the timing. | `test/user_peripherals/prism/` |
+| **2. Gate-level simulation** | The same tests, unchanged, on the netlist of the layout. Thirteen that probe internal signals (a shard's state or FIFO pushes every clock) are skipped there. The run takes about 4.5 hours, longer than a GitHub job allows, so it is run locally by `test/gate_level/run_gl.sh` and its logs and cocotb results are committed in `test/gate_level/`. | same, with `GATES=yes` |
 | **3. Firmware tests** | TinyQV programs running from simulated QSPI flash and PSRAM: the CFGMEM loader, the SDK calls, both DMA engines, Ethernet from and to memory, VGA from the frame buffer. | `test/programs/` |
 | **4. FPGA board** | The design on a Digilent Arty A7 with the real QSPI Pmod, running NuttX. | `fpga/arty_a7/`, [docs/chroma_verification_log.md](docs/chroma_verification_log.md) |
 
@@ -464,19 +467,21 @@ Current state of the layout candidate (run `rs2_fix`: `rs2`, LibreLane 3.1.0, th
 
 | Check | Result |
 | --- | --- |
-| RTL suite | 145 of 145 pass (8 CPU, 1 program, 2 UART, 132 PRISM, 1 CFGMEM, 1 gamepad) |
-| Gate-level suite | 8 of 8 CPU / basic tests; PRISM suite on the submitted netlist: 132 tests, 119 pass, 13 skipped by design (white-box), 0 logic failures; logs in `test/gate_level/` |
+| RTL suite | 146 of 146 pass (8 CPU, 1 program, 2 UART, 133 PRISM, 1 CFGMEM, 1 gamepad) |
+| Gate-level suite | 8 of 8 CPU / basic tests; PRISM suite on the submitted netlist (run of 2026-12-24, before `test_i2s_mic` was added; that test passed on the same netlist separately): 132 tests, 119 pass, 11 skipped by design (white-box), 2 white-box tests reported FAIL because they lacked the gate-level skip guard and died on the hierarchy probe before running (guard added since), 0 logic failures; logs in `test/gate_level/` |
 | DRC, LVS, antenna | 0 errors each |
 | Power grid | all VPWR and VGND shapes connected |
-| Timing, 14.5 ns clock with 5 % derate | meets at the typical (+0.60 ns) and fast corners (hold +0.07 ns); the slow corner (1.08 V, 125 C) misses setup by 7.3 ns |
+| Timing, 14.5 ns clock with 5 % derate | meets at the typical (+0.60 ns, Fmax 72 MHz) and fast corners (+1.29 ns; hold +0.07 ns); the slow corner (1.08 V, 125 C) misses setup by 7.3 ns and closes at 45 MHz. The specification is therefore 60 MHz on a typical die and 45 MHz guaranteed across corners; at 45 MHz only 10BASE-T receive (margin down to 50 MHz) and USB full speed (48 MHz) are affected. The worst slow-corner paths are the host read-back multiplexer and the counter adders, and 754 of the 755 violating paths carry hold-fix delay cells and small fanout buffers worth 3 to 5 ns each; the analysis is in `docs/evidence.md` |
 
 The firmware tests were last run at gate level on the previous layout, not
 on this one.
 
-Sixteen chromas have run on the FPGA against real hardware: the table in
+Twenty-three chromas have run on the FPGA against real hardware: the table in
 [The chroma library](#the-chroma-library) names what each one talked to,
 and [docs/chroma_verification_log.md](docs/chroma_verification_log.md)
-records every session.
+records every session.  [docs/evidence.md](docs/evidence.md) maps each
+claim in this README to its artifact, command and last result, and lists
+what is only simulated, only inferred, or still open.
 
 To run the tests:
 
@@ -555,9 +560,10 @@ buffer, and 10BASE-T needs magnetics, a driver and a comparator.
 | [docs/info.md](docs/info.md) | The datasheet: every register, input, output and configuration bit. |
 | [docs/chromas.md](docs/chromas.md) | Each chroma: what it does, its pins, how it was verified. |
 | [docs/chroma_verification_log.md](docs/chroma_verification_log.md) | The FPGA and board verification record, entry by entry. |
+| [docs/evidence.md](docs/evidence.md) | The evidence ledger: every claim above mapped to its artifact, the command that reproduces it, the last result and a strength grade; the trust base and the known gaps. |
 | [docs/prism_interface.md](docs/prism_interface.md) | The design record: why each feature is the way it is. |
 | [docs/hardening.md](docs/hardening.md) | Building the layout: the flow, the floorplan, the power grid. |
-| [docs/chip_art.md](docs/chip_art.md) | The hardening runs behind the promoted layout, and the chip art. |
+| [docs/chip_art.md](docs/chip_art.md) | The chip art: how the Metal4 picture is made and merged into the tile. |
 | [docs/tinyqv_peripheral_bus.md](docs/tinyqv_peripheral_bus.md) | The bus between TinyQV and its peripherals. |
 | [docs/debug.md](docs/debug.md) | TinyQV's debug pins. |
 

@@ -958,13 +958,14 @@ the far end:
 | eth_tx | 10BASE-T transmitter from the SRAM FIFO, CRC-32 FCS, link pulses on timer 2 |
 | eth_rx | 10BASE-T receiver on the Manchester recoverer, FCS checked by crc_ok |
 | uart_rx | 8N1 receiver on the periodic bit clock, re-phased mid-bit by the sampler; CRC-8 over the data (test board: every byte from the adapter received, 115200 to 3 Mbaud, 20 clocks a bit) |
-| can_rx, can_tx | CAN 2.0A node when fractured: the receiver (ACK, CRC-15, the bit clock re-phased to sample at 75 %) and the transmitter (arbitration, the stuff unit, the ACK check) |
+| can_rx, can_tx | CAN 2.0A node when fractured: the receiver (ACK timed by timer 2 from the end of the CRC field, CRC-15, the bit clock re-phased to sample at 75 %) and the transmitter (arbitration, the stuff unit, the ACK check) |
 | hdlc_rx, hdlc_tx | synchronous HDLC: flags, zero insertion / deletion counted in count2, CRC-16 / X.25 |
 | jtag_master | JTAG controller: TAP walks and IR / DR scans from FIFO B, TDO back into FIFO A |
 | swd_host | ARM SWD host: requests, turnarounds, the ACK, reads and writes |
 | ps2_host, ps2_host_deb | PS/2 port: receives a keyboard's or mouse's bytes and sends it commands; the 24-state ps2_host_deb qualifies every CLK edge against count2 (still low COMPARE clocks later) and rode out the test board's DATA-to-CLK crosstalk with a mouse, where ps2_host lost a byte in four; with 1 nF on the CLK input ps2_host itself ran 1059 mouse packets with no error |
 | spw_tx, spw_rx | SpaceWire link, the passive end: Data-Strobe on the sampler, NULLs, FCT credit over the semaphore, the errors and the restart, the link started by the chromas themselves |
 | vga_px, vga_ln | 160 x 120 RGB222 frame buffer at 640 x 480 timing on the Tiny VGA PMOD, the lines fetched from the PSRAM by the TX DMA and replayed from the SRAM FIFO |
+| i2s_mic | I2S master for a MEMS microphone: CK from count1's wrap tick, WS = CK / 64 from count2, 24-bit samples shifted MSB first into comm and pushed as byte triples, count3 counting the bytes (Arty: an MSM261S4030H0 at 46.875 kS/s, noise floor -78 dBFS, tones at 440-6000 Hz recovered within 0.1 %) |
 | fifo_loop, edge, const_tab, counter, count3 | unit tests of the two-FIFO mode, the edge capture, the constant table, the counter mode and count3 |
 
 The tests (`test/user_peripherals/prism/`) load each chroma through the

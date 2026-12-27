@@ -46,15 +46,18 @@ outputs, CFG0 flags and pins the chroma uses.
 | **Gate level** | The same test, unchanged, on the netlist of the layout. On the submitted netlist (`local_build/nl` = `rs2`, run of 2026-12-24 in `test/gate_level/gl_prism.log`) the PRISM suite ran 132 tests at gate level: 119 passed, 13 are white-box tests that probe internal signals (trace, timer 2, the sampler, the sigma-delta and MFM Peek monitors), 0 logic failures. The log shows two of the white-box tests (`test_sdadc`, `test_sddac`) as FAIL because they lacked the gate-level skip guard and died on the hierarchy probe before running; the guard was added afterwards. |
 | **FPGA** | Run on the Arty A7 build with real hardware. Recorded in [chroma_verification_log.md](chroma_verification_log.md). |
 
-**FPGA status at a glance.**  Sixteen chromas have run on the Arty A7
+**FPGA status at a glance.**  Twenty-three chromas have run on the Arty A7
 build against real devices: the UART pair (a USB-serial adapter), the
 SPI / QSPI master (the test board's W25Q128 flash), the
 encoder (an EC11), both PS/2 hosts (a mouse, a keyboard), the USB device
 and host chromas at both speeds (a Mac, an FTDI cable, a thumb drive, HID
 devices), the Ethernet pair (a LAN switch), the VGA pair (a monitor), the
-ADPCM decoder and the PDM DAC (clips from flash, measured with a Saleae).
+ADPCM decoder and the PDM DAC (clips from flash, measured with a Saleae),
+and the I2S microphone receiver (a MEMS microphone, 2026-12-27).
 The rest say "not yet run": their verification is the RTL and gate-level
-tests.  The README's chroma library table carries the same column.
+tests.  The README's chroma library table carries the same column, and
+[evidence.md](evidence.md) grades every row (board-measured, simulated-only,
+white-box at gate level) with the artifact and command behind it.
 
 ## Summary
 
@@ -62,12 +65,12 @@ tests.  The README's chroma library table carries the same column.
 | --- | --- | --- | --- | --- |
 | [uart_tx](#uart_tx) | UART transmit, 8N1, CRC-8 | one shard | `test_uart_tx`, `test_uart_loop` | echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors (2026-12-24) |
 | [uart_rx](#uart_rx) | UART receive, 8N1, CRC-8 | one shard | `test_uart_rx`, `test_uart_loop` | echo with a USB-serial adapter, 115200 to 3 Mbaud, 0 errors (2026-12-24) |
-| [spislave](#spislave) | SPI slave, CRC-8 | one shard | `test_spislave` | not yet run |
+| [spislave](#spislave) | SPI slave, CRC-8 | one shard | `test_spislave` | echo to an RP2350 master: 0 errors at 100 kHz to 4 MHz |
 | [spi_master](#spi_master) | SPI master, single / quad | unfractured | `test_spi_master` | W25Q128 flash: reads 03h / 0Bh / 6Bh / EBh, erase, programs 02h / 32h, SCLK 7.5 and 15 MHz (the 30 MHz reads of 2026-12-24 were of erased flash: see the log); NuttX SmartFS on it |
-| [i2c_master](#i2c_master) | I2C controller | unfractured | `test_i2c_master` | not yet run |
-| [i2c_slave](#i2c_slave) | I2C target | unfractured | `test_i2c_slave` | not yet run |
+| [i2c_master](#i2c_master) | I2C controller | unfractured | `test_i2c_master` | SSD1306 OLED at 20 / 100 / 400 kHz: 271 frames, 0 failures, NAK of a wrong address seen (2026-12-24) |
+| [i2c_slave](#i2c_slave) | I2C target | unfractured | `test_i2c_slave` | RP2350 master at 10 / 100 / 400 kHz: address and single bytes right, multi-byte write-then-read fails with a bit shifted in (crosstalk on the sampler's clock suspected; capacitor and spike-filter experiments open, 2026-12-25) |
 | [onewire](#onewire) | 1-Wire master | unfractured | `test_onewire` | not yet run |
-| [ws2812](#ws2812) | WS2812 LED string | one shard | `test_ws2812`, `test_fractured` | not yet run |
+| [ws2812](#ws2812) | WS2812 LED string | one shard | `test_ws2812`, `test_fractured` | a 7-LED NeoPixel Jewel animated, pulse widths checked on a logic analyser |
 | [encoder](#encoder) | Quadrature encoder | one shard | `test_encoder`, `test_fractured` | EC11 on the test board, count-exact over eight revolutions (2026-12-24) |
 | [gpio24](#gpio24) | 24-bit GPIO expander | one shard | `test_gpio24` | not yet run |
 | [pio](#pio) | Logic analyser / waveform generator | unfractured | `test_pio` | not yet run |
@@ -77,14 +80,14 @@ tests.  The README's chroma library table carries the same column.
 | [usb_ls_host](#usb_ls_host) | USB low-speed host | unfractured | `test_usb_ls_host` | a low-speed keyboard enumerated and polled, key reports decoded (2026-12-24) |
 | [eth_tx](#eth_tx) | 10BASE-T transmit | one shard | `test_ethernet_tx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
 | [eth_rx](#eth_rx) | 10BASE-T receive | one shard | `test_ethernet_rx`, `test_ethernet_loop` | on a LAN switch (2026-12-20) |
-| [can_tx](#can_tx) | CAN 2.0A transmit | one shard | `test_can_tx`, `test_can_loop` | not yet run |
-| [can_rx](#can_rx) | CAN 2.0A receive | one shard | `test_can_rx`, `test_can_loop` | not yet run |
+| [can_tx](#can_tx) | CAN 2.0A transmit | one shard | `test_can_tx`, `test_can_loop` | candleLight USB stick at 500 kbit/s: hello frames decoded by the stick; echo test 100 frames, 100 echoes decoded, 0 errors (2026-12-25) |
+| [can_rx](#can_rx) | CAN 2.0A receive | one shard | `test_can_rx`, `test_can_loop` | candleLight USB stick at 500 kbit/s: 100 frames received and acknowledged, 0 CRC errors (2026-12-25) |
 | [hdlc_tx](#hdlc_tx) | HDLC transmit | one shard | `test_hdlc_tx`, `test_hdlc_loop` | not yet run |
 | [hdlc_rx](#hdlc_rx) | HDLC receive | one shard | `test_hdlc_rx`, `test_hdlc_loop` | not yet run |
 | [lin_slave](#lin_slave) | LIN 2.x slave | unfractured | `test_lin`, `test_lin_rates` | not yet run |
 | [m1553_rx](#m1553_rx-and-m1553_tx) | MIL-STD-1553B RT, receive | fractured pair | `test_m1553`, `test_m1553_rate` | not yet run |
 | [m1553_tx](#m1553_rx-and-m1553_tx) | MIL-STD-1553B RT, transmit | fractured pair | `test_m1553`, `test_m1553_rate` | not yet run |
-| [jtag_master](#jtag_master) | JTAG controller | unfractured | `test_jtag_master` | not yet run |
+| [jtag_master](#jtag_master) | JTAG controller | unfractured | `test_jtag_master` | a Zynq XC7Z020: IDCODEs, BYPASS, the DAP powered up, 10 MHz TCK |
 | [swd_host](#swd_host) | ARM SWD host | unfractured | `test_swd_host` | not yet run |
 | [ps2_host](#ps2_host) | PS/2 host port | one shard | `test_ps2_host` | mouse on the test board: 1059 packets, 0 errors with 1 nF on CLK (2026-12-24); one frame in four lost without it (2026-12-22, and again since the capacitor came off on 2026-12-25: use `ps2_host_deb`) |
 | [ps2_host_deb](#ps2_host_deb) | PS/2 host port, CLK edges qualified | unfractured | `test_ps2_host_deb` | mouse and keyboard on the test board, 0 errors; NuttX /dev/mouse0 (2026-12-22) |
@@ -96,6 +99,7 @@ tests.  The README's chroma library table carries the same column.
 | [sddac2](#sddac2) | Sigma-delta DAC, PDM at 60 Mb/s | one shard | `test_sddac2` | PDM into the audio Pmod, spectra measured with a Saleae (2026-12-24) |
 | [sdadc](#sdadc) | Sigma-delta ADC, RC integrator | one shard | `test_sdadc` | not yet run |
 | [sdadc2](#sdadc2) | Sigma-delta ADC, counted window into the FIFO | one shard | `test_sdadc2` | not yet run |
+| [i2s_mic](#i2s_mic) | I2S master for a MEMS microphone | one shard | `test_i2s_mic` | MSM261S4030H0 on the Arty: 46,875 S/s, 0 overflows, noise floor -78 dBFS, tones at 440-6000 Hz recovered within 0.1 % (2026-12-27) |
 | [prbs_gen](#prbs_gen-and-prbs_chk) | PRBS-7 generator (BERT) | one shard | `test_prbs` | not yet run |
 | [prbs_chk](#prbs_gen-and-prbs_chk) | PRBS-7 error detector (BERT) | one shard | `test_prbs` | not yet run |
 | [mfm_flux](#mfm_flux) | Floppy MFM flux capture | one shard | `test_mfm_flux`, `test_mfm_loop`, `test_mfm_real` | simulation on real KryoFlux / SCP flux captures; no drive yet |
@@ -173,14 +177,27 @@ send back is staged by the host.
 | Machine | one shard |
 | Pins | CSB `ui_in[0]`, SCLK `ui_in[1]`, MOSI `ui_in[2]`, MISO `uo_out[2]` |
 | Datapath | comm as the shift register, CRC-8, the FIFO |
-| Host | Stage each byte to transmit in PRELOAD; one interrupt per byte. |
+| Host | Stage each byte to transmit in PRELOAD; one interrupt per byte.  The chroma loads the staged byte at the first SCLK edge of the next byte, so the master must leave a gap after each byte for the host to stage the reply (a few microseconds of firmware on TinyQV). |
+
+Mode: SCLK idle low, MOSI sampled on the rising edge, MISO changes on the
+rising edge, so the master samples MISO on the falling edge (CPOL 0, CPHA 1).
 
 **Verification**
 
 - RTL, `test_spislave`: an SPI master model sends bytes and reads the
   replies; the received bytes, the CRC-8 and the per-byte interrupt are
   checked.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.  FPGA: 2026-12-25, an echo device (`test/programs/
+  spi_slave`: each byte answered one byte later with the byte + 1) against
+  the Tiny Tapeout demo board's RP2350 hardware SPI
+  (`tools/spi_master_rp2350.py`): frames of 1 to 16 bytes, 20 per setting,
+  0 errors at 100 kHz, 1, 2 and 4 MHz with inter-byte gaps from 200 us
+  down to 5 us (plus MicroPython's own transfer overhead); one transfer
+  per frame (no gap) fails as the protocol predicts; 5 MHz fails on MISO
+  (the two-flop synchroniser and the state machine take about five
+  60 MHz clocks, more than half a bit), 6 and 8 MHz fail; CPHA 0 fails
+  as expected.  The RX FIFO matched the bytes and the CRC-8 matched the
+  master's (`docs/chroma_verification_log.md`).
 
 ## spi_master
 
@@ -311,7 +328,16 @@ A WS2812 ("NeoPixel") LED string driver.
 - RTL, `test_ws2812`: a WS2812 receiver model decodes the pulse widths
   into colours; the test also exercises a conditional breakpoint.
 - RTL, `test_fractured`: runs in shard 1 while `encoder` runs in shard 0.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA, test board (2026-12-25): `test/programs/ws2812` drives a 7-LED
+  Adafruit NeoPixel Jewel on `uo_out[1]` with the prism-tui "flashy"
+  animation (seven patterns, 15 to 120 ms a frame, one PRELOAD write and
+  one TOGGLE per LED, the interrupt polled in between): 900 frames in 40 s,
+  no interrupt wait over 27 us.  A Saleae capture decoded every frame as
+  7 x 24 bits with the right words and gaps; pulse widths with COMM 26 /
+  COMPARE 51: T0H 0.46 us, T1H 0.89, T0L 0.88, T1L 0.46, bit 1.35 us (the
+  state machine adds two clocks to each count), all inside the WS2812's
+  +-150 ns windows (`docs/chroma_verification_log.md`).
 
 ## encoder
 
@@ -676,30 +702,42 @@ arbitration, hardware bit stuffing, CRC-15 and the ACK check.
   no data, 0xFF / 0x00 patterns, a frame nobody acknowledges, and one lost
   in arbitration.
 - RTL, `test_can_loop`: fractured with `can_rx`; see below.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.  FPGA: 2026-12-25, the test board's SN65HVD230 at
+  500 kbit/s against a candleLight USB adapter: 100 frames of 0 to 8 bytes
+  received and echoed (identifier + 1, each byte + 1), 100 echoes decoded
+  by the adapter, 0 errors, 1.3 ms median round trip through the firmware
+  (`docs/chroma_verification_log.md`).
 
 ## can_rx
 
-A CAN 2.0A receiver (12 states) that acknowledges good frames.
+A CAN 2.0A receiver (13 states) that acknowledges good frames.
 
 | | |
 | --- | --- |
 | Source | `chromas/chroma_can_rx.v` |
 | Machine | one shard |
-| Pins | bus level `ui_in[3]`, ACK drive `uo_out[1]` (1 = drive dominant) |
-| Datapath | count1 as the bit clock, re-phased by the edge sampler on every recessive-to-dominant edge so the sample point sits 75 % into the bit; the bit-stuff unit dropping stuff bits; CRC-15; count3 with its limit taken from the frame's length code; timer 2 for the ACK pulse |
+| Pins | bus level `ui_in[3]`, ACK drive `uo_out[1]` (a transceiver's TXD polarity: 0 = drive dominant, 1 otherwise) |
+| Datapath | count1 as the bit clock, re-phased by the edge sampler on every recessive-to-dominant edge so the sample point sits 75 % into the bit; the bit-stuff unit dropping stuff bits; CRC-15; count3 with its limit taken from the frame's length code; timer 2, restarted at the end of the CRC field, marks the CRC delimiter's end (the ACK starts there) and 1.25 bits later the ACK's end; count2 against COMPARE tells whether a stuff bit follows the CRC |
 | Host | Reads the header and data bytes from the FIFO at the interrupt after the end of frame. |
 
 **Verification**
 
 - RTL, `test_can_rx`: a bus model at 64 clocks per bit: a 3-byte frame,
   all-zero identifier and data, identifier 0x7FF with no data, a bad CRC
-  (not acknowledged), 0xFF / 0x00 patterns, and two frames back to back
-  with the minimum spacing.
+  (not acknowledged), 0xFF / 0x00 patterns, two frames back to back
+  with the minimum spacing, and two whose CRC ends in five equal bits (a
+  stuff bit before the delimiter).  The model samples at 87.5 % of the
+  bit and checks that the CRC and ACK delimiters are recessive there.
 - RTL, `test_can_loop`: a complete node.  `can_rx` in shard 0 and `can_tx`
   in shard 1 share a wired-AND bus; frames sent by shard 1 arrive in
   shard 0's FIFO, shard 1 sees shard 0's ACK, and both interrupt.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.  FPGA: 2026-12-25, with `can_tx` against a
+  candleLight adapter at 500 kbit/s: 100 of 100 frames received and
+  acknowledged, see `can_tx`.  Three fixes came out of it: the ACK output
+  now has a transceiver's polarity, the ACK starts at the CRC delimiter's
+  end instead of its 75 % sample tick (a form error for a controller
+  sampling at 87.5 %), and a stuff bit after a CRC ending in five equal
+  bits is waited for.
 
 ## hdlc_tx
 
@@ -822,7 +860,17 @@ target's TAP state machine with TMS, and shifts IR and DR bits.
 - RTL, `test_jtag_master`: a TAP model: reset, IDCODE, an IR scan, a
   20-bit register written and read back, BYPASS, and a 300-bit register
   scanned in three chained operations.
-- Gate level: passed.  FPGA: not yet run.
+- Gate level: passed.
+- FPGA (2026-12-26): `test/programs/jtag` against a Xilinx Zynq XC7Z020
+  board: after a TAP reset the chain reads 23727093 (the PL TAP, nearest
+  TDO) and 4BA00477 (the ARM DAP); a chain discovery by shifting ones
+  then zeros measures the IR at 10 bits (6 + 4), the DR at 2 in BYPASS
+  and 64 with IDCODE; the IR capture values are 110101 and 0001; a
+  16-bit pattern comes through BYPASS two bits late; the Debug Port's
+  CTRL/STAT written with the power-up requests through DPACC reads back
+  F0000000 with every ACK OK; the IDCODEs read right 10 times each at
+  TCK = 1, 2, 5 and 10 MHz.  Two wiring lessons on the way, in
+  `docs/chroma_verification_log.md`.
 
 ## swd_host
 
@@ -1139,6 +1187,59 @@ counted: full scale is N - 5.
   almost-full interrupt.
 - Gate level: skipped by design (the test reads the counter inside the
   RTL).  FPGA: not yet run.
+
+## i2s_mic
+
+An I2S master for one MEMS microphone (10 states): the chroma generates the
+bit clock CK from count1 wrapping at PRELOAD (every tick toggles CK, so CK =
+clk / (2 (PRELOAD + 1)): 3.0 MHz at 60 MHz with PRELOAD 9) and the word
+select WS = CK / 64 (count2 counts the 32 CK periods of each half, COMPARE
+31, and WS toggles on a falling edge of CK), holds the microphone's L/R
+pin low (left channel), shifts the 24 data bits of the WS-low half into
+comm MSB first (sampled at the end of each CK high half, one CK after the
+WS edge for the MSB) and pushes each byte into the RX FIFO: three bytes
+per sample, most significant first, two's complement.  count3 (limit 3)
+counts the bytes of a sample so exactly 24 bits are shifted per frame and
+the byte framing never drifts.  46.875 kS/s at 3.0 MHz.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_i2s_mic.v` |
+| Machine | one shard |
+| Pins | CK `uo_out[1]`, WS `uo_out[2]`, L/R `uo_out[3]` (low), data `ui_in[1]` |
+| Datapath | count1 counting up with wrap at PRELOAD as the CK half-period tick, count2 as the CK counter of a WS half (COMPARE 31), count3 as the byte counter (limit 3), comm as the shifter from `ui_in[1]`, the FIFO in RX mode with the almost-full interrupt |
+| Host | PRELOAD = CK half period - 1; COMPARE = 31; LIMIT3 = 3; CFG1 for the almost-full interrupt if wanted; read three bytes per sample from the FIFO (never flush it while running: the first push after enable is a sample's first byte); CFG0[31] puts the 2 KB SRAM FIFO under it (682 samples) so the host can print between reads. |
+
+**Verification**
+
+- RTL, `test_i2s_mic`: an I2sMic model (24-bit words in a 32-bit slot, the
+  MSB one CK after the WS edge, driving only its half, a 3-clock output
+  delay): CK every 20 clocks from the first edge, WS every 64 CK with its
+  edges on CK falling edges, L/R low; 41 samples (signs, full scale,
+  patterns, a ramp) bit-exact as byte triples; the almost-full interrupt
+  at 12 bytes and the framing intact after the reads paused; 40 samples
+  collected in the SRAM FIFO; PRELOAD 11 (CK 2.5 MHz).
+- Gate level: passed (the same test on `test/gate_level_netlist.v`, the
+  rs2 netlist, 2026-12-27; pins and registers only).
+- FPGA, Arty A7 (2026-12-27): an MSM261S4030H0 on CK `uo1`, WS `uo2`,
+  L/R `uo3`, DA `ui1` at 3.3 V, `test/programs/i2s_mic`: 46,875 samples
+  per second (rdcycle-timed, 46,874 S/s), 0 FIFO overflows with the SRAM
+  FIFO and a register-only read loop (about one idle poll per sample of
+  headroom; the first, PSRAM-bound loop managed only 40.4 kS/s), 17
+  one-second passes, each DC offset within +-25 LSB of zero, idle noise
+  780 to 1070 LSB RMS (24-bit scale: -78 dBFS), peaks +-4000 LSB; a 4096-
+  sample dump analysed on the host: only 0x00 / 0xff in the top byte, no
+  jumps, every bit toggling, a spectrum rising below 500 Hz (room and
+  handling noise, +26 dB over the 5-15 kHz floor) with no comb and no tone
+  above -84 dBFS.  Capture, spectrum and plot in `docs/notes/i2s_mic_2026-12-27/`.
+  Tone test (2026-12-27, Mac speaker, `DUMP_EVERY_PASS`): 1000, 2500, 440
+  and 6000 Hz tones came back at 1001.4, 2500.5, 440.6 and 5999.6 Hz
+  (2.9 Hz resolution, so the 46,875 S/s rate is confirmed to 0.1 %),
+  45 to 70 dB above the floor, second harmonic -38 to -70 dB; the
+  440 Hz tone reached -44 dBFS (53,000 LSB).  A broad hump at 17-20 kHz
+  is the microphone's own resonance / noise shaping.  Log, per-pass
+  analysis and spectra: `console_tones.txt`, `mic_passes.py`,
+  `tone_spectra.svg` in the same directory.
 
 ## prbs_gen and prbs_chk
 

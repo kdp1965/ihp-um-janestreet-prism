@@ -11,7 +11,7 @@ stays, marked RETRACTED, with a pointer to what replaced it.
 | Piece | What it is |
 |---|---|
 | FPGA | Arty A7-100T, `fpga/arty_a7`, built on the build server (`make bit CLK_MHZ=n`), loaded over JTAG with openocd (volatile: reload after a power cycle) |
-| Memories | the real QSPI Pmod (flash + two PSRAMs) on JC; the bridge sets it up for TinyQV and restarts the chip (`prism_eth.py run`) |
+| Memories | the real QSPI Pmod (flash + two PSRAMs) on JB (the uio Pmod since 2026-12-19; JC before); the bridge sets it up for TinyQV and restarts the chip (`prism_eth.py run`) |
 | Host link | Ethernet bridge at 192.168.1.200 (`prism_eth.py`): flash write, pin status, checker read-back |
 | Console | TinyQV's UART TX tapped inside the FPGA to the USB-UART, so it survives a chroma taking uo_out[0] |
 | Software | NuttX, `janestreet-prism:vga` configuration (tinyqv branch of the nuttx forks), or a bare-metal program from `test/programs` |
@@ -277,8 +277,8 @@ NuttX's critical sections (`CONFIG_TINYQV_HIPRI_IRQ`).
       it is not the submission candidate's recipe (that is `art_fix`,
       `local_build` commit 14d58cc: Classic flow, Calvin on bare oxide, the
       vga3 anchor table, 14 ns).
-    - Tag `rewind`: `src/config_merged_art_fix.json` unchanged, so the RTL
-      is the only difference from `art_fix`.
+    - Tag `rewind`: the art_fix recipe unchanged, so the RTL is the only
+      difference from `art_fix`.
 
     | | art_fix | rewind |
     |---|---|---|
@@ -1029,3 +1029,284 @@ A (`prism_arty_cnt60.bit`, JP_VPU 3V3):
 The program's final picture is now drawn after a full re-init at
 100 kHz (a frame NAKed at a faster speed had left the module half
 configured) and the text lines moved up inside the border.
+
+## CAN node (chroma_can_rx + chroma_can_tx) against a candleLight USB adapter
+
+Set-up: the test board's CAN front end (SN65HVD230D 3.3 V transceiver,
+TXD = a 74LVC1G08 AND of `uo1` through JP_CAN_A and `uo2` through
+JP_CAN_B, RXD on the `ui3` row, 120 ohm behind JP_CAN_TERM, EN_ETH off),
+J_CAN wired CANH / CANL / GND to a USB CAN stick.  The stick is an STM32F072
+candleLight clone that came with a blank flash and was programmed with
+candleLight v2.0 over DFU; on the Mac python-can's `gs_usb` interface
+(`tools/can_echo_candlelight.py`).  Chip side `test/programs/can`: both
+chromas fractured, 120 clocks per bit at 60 MHz (500 kbit/s), a hello
+frame every 5 s of silence, every received frame echoed with identifier + 1
+and each byte + 1.
+
+### 2026-12-25
+
+First power-up read the bus dominant (`ui3` idle 0): the receiver's ACK
+output idled low.  The chroma drove "1 = dominant" (the simulation's
+wired-AND model took it that way) while the board feeds the pin straight
+into the transceiver's TXD, where low is dominant.  The output now has the
+transceiver's polarity (recessive high, low only in the ACK slot), the
+cocotb bus model inverts the pin, and the hardcaml port follows.  With
+that the bus idled recessive and the chip's hello frames were
+acknowledged by the stick.
+
+Echo test, 40 frames of 0 to 8 bytes: the chip received and echoed all 40
+(0 CRC errors, every echo acknowledged) but the stick decoded only 10
+echoes and logged form errors with its receive error counter climbing.
+The receiver drove its ACK from the CRC delimiter's own 75 % sample tick
+for 1.25 bits, so a controller sampling at 87.5 % saw a dominant CRC
+delimiter on three frames in four (the transceiver's loop delay, about a
+tenth of a bit, decided which).  Timer 2 is now restarted on entry into
+the delimiter state (periodic, 1.25 bits): its first tick is the
+delimiter's end and starts the ACK, its second ends it a quarter bit into
+the ACK delimiter.  The rx bus model samples at 87.5 % and asserts both
+delimiters recessive.  Result: 39 of 40 echoes.  (The stick's CANL and
+GND were also found swapped at the terminal block during this run and
+put right; the one-sided bus had still carried every frame.)
+
+The remaining failure was the echo of a frame whose CRC ends in five
+equal bits: CAN stuffs a bit after them, so the delimiter comes one bit
+later, and the receiver, having counted 15 CRC bits, acknowledged during
+the real delimiter.  A 13th state waits for the stuff bit's tick when
+count2 (the stuff unit's run counter) is at COMPARE after the CRC field;
+the tests gained frames with CRCs ending in 11111 and 00000 on both
+sides.  Result: 100 frames, 100 echoes decoded by the stick, 0 errors,
+round trip 0.7 / 1.3 / 1.9 ms (min / median / max; the firmware pops,
+re-packs and restarts the transmitter in between).  The transmitter chroma
+needed no change: its hardware stuff unit already inserts the stuff bit
+after the CRC, and the stick decoded every chip frame with no stuff or
+CRC error.
+
+Open: the stick's driver (gs_usb 0.3.1 on macOS) refuses the kernel-driver
+detach on a freshly plugged stick, and a libusb reset then drops the
+stick off USB until it is replugged; the script skips the detach on macOS.
+
+## I2C slave (chroma_i2c_slave) against the demo board's RP2350
+
+Set-up: test/programs/i2c_slave (an echo device at address 0x42: bytes
+written land in FIFO A, the next read returns each byte + 1 from FIFO B) on
+the test board's J_I2C (SDA = line B read back on `ui0`, SCL = line A read
+back on `ui2`, 4.7 k pull-ups to VPU at 3V3); the master is MicroPython on
+the Tiny Tapeout demo board (GPIO 20 / 21, `tools/i2c_master_rp2350.py`).
+
+### 2026-12-25
+
+The bus scan finds 0x42 alone, a wrong address NAKs, and short writes echo
+correctly at 10, 100 and 400 kHz, but nearly every 8-byte write-then-read
+pair fails: a byte arrives with an extra 1 bit shifted in (0x90 read as
+0xC8), five of eight bytes land, reads return 0xFF early, the master times
+out with the slave holding SDA.  An edge-count diagnostic (a null chroma,
+the sampler counting rising edges on one input into count2 while the
+master pulses the line) measured about 1 extra rising edge per 100 on line
+A (SCL) and about 15 per 100 on line B (SDA), each line on its own
+transitions (SDA toggling with SCL quiet gave no SCL edges).  Each extra
+SCL edge shifts an extra bit.  Conclusion: the read-back path bounces now
+that the 1 nF on line A is gone (10 k + BAT54S into the pad with no
+filtering), a board problem, not the chroma's.  Options: a small capacitor
+on the read-back (22-47 pF; 100 pF would be a 1 us lag, too slow for a
+400 kHz slave) or a spike filter on the sampler's clock input in the RTL
+(the I2C specification asks for 50 ns).  Decision: wait for the capacitor
+kit (2026-12-27) and start with 22 pF on line A.
+
+## SPI slave (chroma_spislave) against the demo board's RP2350
+
+Set-up: test/programs/spi_slave, an echo device: every byte is answered one
+byte later with the byte + 1 (the reply is staged in PRELOAD at the
+per-byte interrupt; the first byte of all answers 0xA5), received bytes
+also collected in the RX FIFO with the CRC-8 (poly 0x07), both checked at
+the end of each frame.  Pins: CS `ui0`, SCLK `ui1`, MOSI `ui2`, MISO `uo2`
+on J_LA_UI / J_LA_UO.  Master: the demo board's hardware SPI0 (GPIO 18 SCK,
+19 MOSI, 20 MISO, 21 CS), `tools/spi_master_rp2350.py`: frames of 1 to 16
+bytes, 20 per setting, one transfer per byte with a gap between bytes, and
+one transfer per frame (no gap); CPOL 0, CPHA 1.
+
+### 2026-12-25
+
+First run (0.5 ms between frames): the chip received every byte but missed
+the first one to four bytes of frames after the fifth.  The chip's console
+print of a frame takes 1.3 ms (measured with rdcycle), longer than the
+master's pause, so the firmware was still printing when the next frame
+began.  With 20 ms between frames:
+
+| SCLK | gap 200 / 50 / 20 / 10 / 5 us | no gap |
+|---|---|---|
+| 100 kHz, 1, 2, 4 MHz | 20 / 20 frames each | 1 of 20 |
+| 5 MHz | 2-5 of 20 (MISO one bit late) | 1 of 20 |
+| 6, 8 MHz | 0 of 20 | 0 of 20 |
+
+No gap fails by design: the chroma loads the reply at the first SCLK of the
+next byte, and the firmware needs a few microseconds after the interrupt
+to stage it (back to back, COMM is read after the next byte has started,
+so the RX FIFO, which was right, disagreed with COMM there: 118 of the
+912 bytes up to and including that mode at 100 kHz, 0 in the gapped
+frames; the FIFO is the reliable path when the host is late).  Above 4 MHz the MISO path (two-flop
+synchroniser, a state transition, the output latch: about five clocks at
+60 MHz) is longer than half a bit, so the master samples the previous
+bit.  CPHA 0 fails, as the chroma changes MISO on the rising edge.  The
+CRC-8 printed by the chip matched the master's for every frame compared.
+Total: 0 errors at the supported rates (100 kHz to 4 MHz).
+
+## WS2812 (chroma_ws2812) driving a NeoPixel Jewel
+
+Set-up: test/programs/ws2812, the prism-tui "flashy" animation (leddemo.c's
+seven patterns: zip, star crossed, wipe, circle both ways, rainbow, a
+two-colour fade) on a 7-LED Adafruit NeoPixel Jewel, data from `uo_out[1]`
+(J_LA_UO pin 2), Saleae channel 0 on the same line.  Per LED the host writes
+the GRB word to PRELOAD and a byte to TOGGLE (host bit 0 flips, the
+interrupt clears), then polls CTRL[31], which the chroma raises when it has
+taken the word; COMM 26 clocks (the short pulse), COMPARE 51 (the long one).
+
+### 2026-12-25
+
+Works first time.  40 s of console: 906 frames through six patterns, 0
+interrupt timeouts, the longest wait for the chroma to take a word 27 us
+(one 24-bit word is 31 us of wire time, so the host is always a word
+ahead).  A one-second Saleae capture at 125 MS/s held 14 frames of the
+circle pattern, each 168 bits = 7 words, the blue head and its two-step
+tail walking one LED per frame, 80 ms apart as the pattern asks (one gap
+of 53 ms where the pattern changed colour).
+
+| pulse | measured | WS2812 datasheet |
+|---|---|---|
+| T0H | 0.464 us | 0.40 +- 0.15 |
+| T1H | 0.888 us | 0.80 +- 0.15 |
+| T0L | 0.880 us | 0.85 +- 0.15 |
+| T1L | 0.464 us | 0.45 +- 0.15 |
+| bit | 1.35 us | 1.25 +- 0.60 |
+
+Each width is its count plus two clocks (the compare state and the
+transition), so COMM 24 / COMPARE 47 would hit the nominal values; the
+LEDs are happy as is.  Note for anyone porting leddemo.c: its set_color
+packed red into the first byte; the WS2812 wants green first, so this
+program packs GRB (confirmed by eye: the zip pattern fills red first).
+
+## JTAG master (chroma_jtag_master) against a Zynq XC7Z020
+
+Set-up: test/programs/jtag: TCK `uo1`, TMS `uo2`, TDI `uo3`, TDO `ui2`
+(the chroma's pins) to a Xilinx 14-pin JTAG header (even pins VREF, TMS,
+TCK, TDO, TDI; odd pins ground) on a "Zynq SL" XC7Z020 board.  In the end
+wired straight from the Arty's Pmods through Digilent pass-through boards
+(JA = uo_out, JC = ui_in), TCK twisted with its own ground.  The program:
+a TDO level probe, a chain discovery (80 ones then 80 zeros in Shift-IR,
+Shift-DR with BYPASS and Shift-DR after a reset: the delay of the 1 -> 0
+edge is the register length), the IDCODEs, a 128-bit pattern through the
+DR, the IR capture values, BYPASS, the IDCODE instruction explicitly, the
+DAP's CTRL/STAT power-up handshake through DPACC (ACK and read-back) and
+the IDCODEs again at 1, 2, 5 and 10 MHz; it repeats every 3 s for a logic
+analyser.  Decoder for Saleae captures: a TAP state machine walked from the
+TMS samples at TCK's rising edges (scratchpad jtag_decode.py).
+
+### 2026-12-26
+
+Result: everything passes, 0 errors.  IR chain 10 bits, DR 2 in BYPASS
+and 64 with IDCODE; IDCODEs 23727093 (XC7Z020 PL TAP, nearest TDO) and
+4BA00477 (ARM DAP); IR captures 110101 (PL: DONE 1, INIT 1, ISC off) and
+0001; the 128-bit pattern delayed by exactly 64 bits; BYPASS f294 for
+3ca5; DPACC write ACK OK, CTRL/STAT read back F0000000 (both power-up
+ACKs beside the requests); IDCODEs 10/10 at 1, 2, 5 and 10 MHz TCK.
+
+Getting there took most of a morning, none of it the chroma's fault:
+
+1. **Test board erratum: U7 gate 3 pins swapped.**  The '126's third
+   and fourth gates run Y, A, OE in pin order, the reverse of gates 1 and
+   2; the schematic generator wired gate 3 like gate 1, so pin 9 (3A) has
+   the JP_SWD_OE net and pin 10 (3OE) has `uo2`.  With the jumper at 2-3
+   TMS is driven high when uo2 = 1 and floats when uo2 = 0, so a target's
+   TMS pull-up holds its TAP in Test-Logic-Reset and TDO never drives.
+   JTAG workaround: keep JP_SWD_OE at 2-3 and run a wire from a `uo2` pin
+   (J_LA_UO pin 3) to J_JTAG pin 2; the gate and the wire never disagree.
+   SWD needs the chroma's data and enable pins swapped (data on uo3, OE on
+   uo2) until a respin exchanges pins 9 and 10.
+2. **Crosstalk from TDO into TCK.**  With loose jumper wires bundled
+   together the chain enumerated with the right lengths and IR captures
+   but a wrong IDCODE stream, the same bits on every run and at every TCK
+   rate.  Modelling one extra TCK edge at the Zynq every time TDO rises
+   reproduced the observed 64 bits exactly (64/64, with the real IDCODEs
+   as the register contents): TDO's rising edge couples a glitch onto TCK
+   at the far end, 20 ns after TCK's own falling edge, and the Zynq clocks
+   once more.  Constant-TDO tests (the length discovery) were immune,
+   anything carrying data was smeared.  Fix: TCK twisted with its own
+   ground and kept away from TDO and TDI.
+3. The rest was pin counting: the Zynq board's silkscreen is on the
+   underside, the Xilinx 14-pin header counted from the wrong end, a Pmod
+   pass-through seated one column off (TDO then read TDI with zero delay,
+   which no TAP can produce), and the Arty forgetting its bitstream at
+   every power cycle (`make fpga` reloads it).  A level program
+   (test/programs/jtag_levels: TCK, TMS, TDI high 30 s, low 30 s) and a
+   meter at the target header settle such questions quickly.
+
+## I2S microphone (chroma_i2s_mic) on the Arty
+
+Set-up: an MSM261S4030H0 I2S MEMS microphone (24-bit data in a 32-bit
+slot, L/R low = left channel, SD tri-stated outside its half) wired to the
+Arty's Pmods through the pass-through boards: CK `uo1`, WS `uo2`, L/R
+`uo3`, DA `ui1`, VDD 3.3 V from the Pmod.  Program `test/programs/i2s_mic`:
+the chroma unfractured in shard 0 with PRELOAD 9 (CK 3.0 MHz, 46.875
+kS/s), COMPARE 31, LIMIT3 3, the shard's SRAM FIFO under the chroma
+(CFG0[31]); the microphone's first 300 ms discarded; then one-second
+passes that pop byte triples into PSRAM B in a register-only loop and
+afterwards print count, rate from rdcycle, min, max, mean, RMS about the
+mean (first 8192 samples), FIFO overflows and idle polls, plus a 4096-
+sample hex dump on the first pass.  Host side `docs/notes/i2s_mic_2026-12-27/
+i2s_analyze.py` (numpy): statistics, alignment checks, a Hann-averaged
+spectrum, an SVG plot.  No acoustic stimulus was available (the Mac's
+sound was off): the judgement rests on the idle noise.
+
+### 2026-12-27
+
+Result: the capture is right.  Every pass counted 46,875 samples in
+1,000 ms (46,874 S/s by rdcycle, the chroma's 60 MHz / 20 / 64 exactly),
+0 FIFO overflows, about 49,700 idle status polls per 46,875 samples (the
+TinyQV loop has roughly one spare poll per sample).  Over 17 passes the
+mean (DC offset) stayed within -23 .. +22 LSB of zero on the 24-bit
+scale, the RMS 770 .. 1074 LSB (-78 dBFS), extremes about +-4000 LSB.  The
+4096-sample dump: 2547 distinct values, top byte only 0x00 / 0xff, no
+sample-to-sample jump above 2^20, every one of the 24 bits toggling, no
+value beyond half scale; the spectrum rises below 500 Hz (46 and 137 Hz
+bins strongest at -84 dBFS, room and handling noise) and is flat at about
+-114 dB per bin above 1 kHz with no comb and no tone, which is what a
+correctly aligned, two's-complement MSB-first stream of a quiet room looks
+like (a bit slip would put most samples at +-full scale and a comb in the
+spectrum).  Plot: `docs/notes/i2s_mic_2026-12-27/capture.svg`.
+
+Tone test, the same day: with the program dumping 4096 samples on every
+pass (`DUMP_EVERY_PASS`), the Mac played 1000, 2500, 440 and 6000 Hz for
+6 s each.  The strongest bin of each pass (zero-padded Hann FFT, 2.9 Hz
+resolution) was 1001.4, 2500.5, 440.6 and 5999.6 Hz, each within one
+resolution step of the tone, which pins the sample rate to 46,875 S/s
+within 0.1 % (both ends run from crystals); the tones stood 45 to 70 dB
+above the median bin with the second harmonic at -38 to -70 dB (speaker
+and room, not the data path), the loudest at -44 dBFS = 53,000 LSB, and
+the passes in the gaps between tones fell back to the quiet-room floor.
+A broad hump near 17-20 kHz in every pass is the MEMS element's
+resonance and the part's internal noise shaping.  `console_tones.txt`,
+`tone_passes.txt`, `mic_passes.py`, `mic_tone_plot.py`,
+`tone_spectra.svg` in the notes directory.
+
+Two things learnt on the way:
+
+1. **The host loop, not the chroma, sets the rate.**  The first program
+   kept its statistics in a struct and stored each sample through a
+   pointer: with TinyQV's code in QSPI flash and its data in QSPI PSRAM
+   that loop managed 40.4 kS/s, the SRAM FIFO filled every pass and the
+   byte framing slipped (min / max at full scale).  Keeping the loop to
+   one status read, three FIFO byte reads and one PSRAM store, with the
+   statistics computed afterwards from the stored words, reads 46.9 kS/s
+   with headroom.  A print between passes costs more than the 14.5 ms the
+   SRAM FIFO holds, so each pass starts with a disable / flush / enable to
+   restore the framing (the chroma's first push after enable is always a
+   sample's first byte).
+2. **One run captured garbage from its first pass** (runs of equal bits,
+   full-scale swings, the low bits mostly zero) with the same binary that
+   was clean in the run before and after; it followed a re-flash during
+   which the microphone's clock had stopped mid-frame.  Not reproduced in
+   the next three flashes.  Suspects: a marginal jumper, or the microphone
+   needing its clock removed longer than a reset.  Worth a repeat with the
+   Saleae on CK / WS / DA if it recurs.
+
+The tone test (a known frequency played at the microphone, the peak read off
+the spectrum) is the paragraph above: four tones recovered within 0.1 %.
