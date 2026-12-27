@@ -2,9 +2,10 @@
 #
 # The bus is a wired AND: recessive (1) unless someone drives dominant (0).
 # CanBus drives the frames of a remote node on ui_in[rxd] one clock at a
-# time and ANDs the PRISM's "drive dominant" output (uo_out[txd], 1 =
-# dominant) into the line, so the receiver sees its own ACK and the model
-# sees whether the ACK slot was acknowledged.
+# time and ANDs the PRISM's TXD outputs (uo_out[txd] of the transmitter,
+# uo_out[ack_pin] of the receiver, both 0 = dominant like a transceiver's
+# TXD) into the line, so the receiver sees its own ACK and the model sees
+# whether the ACK slot was acknowledged.
 
 from cocotb.triggers import RisingEdge
 
@@ -65,13 +66,23 @@ def expected_bytes(body):
     return out
 
 
-def state_with_default_output(chroma, out_bit):
-    """ The compiler's index of the state whose default outputs drive out_bit """
+def state_with_default_output(chroma, out_bit, value=1):
+    """ The compiler's index of the first state that drives out_bit to value:
+        with value = 1 the state whose default outputs set the bit (as before);
+        with value = 0 the first state, from 0 up, whose default AND both
+        conditional output vectors leave the bit clear (a state whose outputs
+        all live in a tree vector keeps the bit there), so an output high in
+        every earlier state finds the one state that drops it.  The unused
+        filler rows at the top are all zero and never reached first. """
     from user_peripherals.prism.regs import stew_of, stew_field, STEW_OUT_POS
     for si in range(32):
-        if stew_field(stew_of(chroma, si), STEW_OUT_POS["default"]) & (1 << out_bit):
+        stew = stew_of(chroma, si)
+        if value:
+            if (stew_field(stew, STEW_OUT_POS["default"]) >> out_bit) & 1:
+                return si
+        elif not any((stew_field(stew, STEW_OUT_POS[k]) >> out_bit) & 1 for k in ("default", "tree0", "tree1")):
             return si
-    raise ValueError("no state drives output %d" % out_bit)
+    raise ValueError("no state drives output %d to %d" % (out_bit, value))
 
 
 class CanBus:
@@ -86,16 +97,18 @@ class CanBus:
         self.dut.ui_in[self.rxd].value = 1
 
     def our_dominant(self):
-        return (int(self.dut.uo_out.value) >> self.txd) & 1
+        ''' 1 while the PRISM drives dominant (its TXD pin is low) '''
+        return 1 - ((int(self.dut.uo_out.value) >> self.txd) & 1)
 
     async def drive(self, bits, watch=None):
         ''' Drive bits at the bit rate; returns the PRISM's dominant drive seen
-            at 3/4 of each bit whose index is in watch '''
+            at 7/8 of each bit whose index is in watch (a controller's usual
+            sample point: 87.5 %) '''
         seen = {}
         for i, b in enumerate(bits):
             for k in range(self.bit_clocks):
                 self.dut.ui_in[self.rxd].value = b & (1 - self.our_dominant())
-                if watch and i in watch and k == (3 * self.bit_clocks) // 4:
+                if watch and i in watch and k == (7 * self.bit_clocks) // 8:
                     seen[i] = self.our_dominant()
                 await RisingEdge(self.dut.clk)
         self.idle()
@@ -107,8 +120,10 @@ class CanBus:
         stuffed, body, crc = frame_bits(ident, data, rtr, bad_crc, dlc)
         tail = [1, 1, 1] + [1] * 7 + [1] * ifs        # CRC delimiter, ACK slot, ACK delimiter, EOF, IFS
         ack_slot = len(stuffed) + 1
-        seen = await self.drive(stuffed + tail, watch={ack_slot})
-        return bool(seen.get(ack_slot, 0))
+        seen = await self.drive(stuffed + tail, watch={ack_slot - 1, ack_slot, ack_slot + 1})
+        assert not seen[ack_slot - 1], "form error: the PRISM drives the CRC delimiter dominant at the sample point"
+        assert not seen[ack_slot + 1], "form error: the PRISM drives the ACK delimiter dominant at the sample point"
+        return bool(seen[ack_slot])
 
 
 def pack_frame(ident, data):
@@ -143,7 +158,11 @@ class CanNode:
         return (int(self.dut.uo_out.value) >> self.txd) & 1
 
     def ack_pin_dom(self):
-        return (int(self.dut.uo_out.value) >> self.ack_pin) & 1
+        ''' 1 while the receiver drives its ACK (the pin is low = dominant);
+            ack_pin None = no receiver on the bus (the board's JP_CAN at +3V3) '''
+        if self.ack_pin is None:
+            return 0
+        return 1 - ((int(self.dut.uo_out.value) >> self.ack_pin) & 1)
 
     async def receive(self, ack=True, jam=None, timeout=40000):
         ''' Returns dict(ident, data, crc_ok, stuffed) or None on timeout '''
@@ -187,8 +206,9 @@ class CanNode:
                             dlc = int("".join(map(str, unstuffed[15:19])), 2)
                             total = 19 + 8 * min(dlc, 8) + 15
                         if total is not None and len(unstuffed) == total:
-                            delim_idx = idx + 1
-                            ack_idx = idx + 2
+                            extra = 1 if run == 5 else 0        # five equal CRC bits: a stuff bit first
+                            delim_idx = idx + 1 + extra
+                            ack_idx = idx + 2 + extra
                 elif idx >= ack_idx + 8:            # ACK delimiter + 7 EOF bits seen
                     break
                 if jam is not None and idx >= jam + 2:

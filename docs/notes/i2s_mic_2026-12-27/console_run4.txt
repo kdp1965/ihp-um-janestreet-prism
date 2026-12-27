@@ -1,0 +1,44 @@
+flash id ef7018
+erased 1 block(s) of 64 KB in 0.22 s
+programmed 8252 bytes at 0x0 in 0.47 s
+verified in 0.51 s
+I2S MIC START: chroma_i2s_mic in shard 0, CK uo1 WS uo2 L/R uo3 (low) DA ui1, load errors 0, CK 3000 kHz, WS 46875 Hz, cfg0 8000d101 pinmux 1ffe88
+DA ones in 1000 reads: 266, si=1, fifo level 399
+start-up: 14201 samples discarded in 300 ms
+first: 0006bd 000424 0004ee 00055f 0003f4 000498 000251 000585 
+STATS pass=0 n=46898 ms=1000 rate=46897 min=-3487 max=3920 mean=22 rms=945 overflows=0 idle=49680
+DUMP 4096 rate=46875 bits=24
+END
+first: ffff0c fffe04 ffffc0 fffd6a ffff98 fffeb0 fffde9 fffcdc 
+STATS pass=1 n=46875 ms=1000 rate=46874 min=-3723 max=3499 mean=9 rms=819 overflows=0 idle=49688
+first: 00008a 000138 000306 00002c 00000f fffec0 0000bc 000191 
+STATS pass=2 n=46875 ms=1000 rate=46874 min=-3769 max=3822 mean=16 rms=881 overflows=0 idle=49688
+first: 00021c 00005b 00011b 00020e 000166 ffff0d ffff72 0001df 
+STATS pass=3 n=46875 ms=1000 rate=46874 min=-3865 max=3754 mean=-2 rms=833 overflows=0 idle=49688
+first: 000044 ffffc6 0001f8 ffff51 fffef2 fffe8e 00023a 00044f 
+STATS pass=4 n=46875 ms=1000 rate=46874 min=-3856 max=4102 mean=-23 rms=1013 overflows=0 idle=49688
+first: 000431 000259 0002fc 00009a 0000e3 00000a 00013a 0001d5 
+STATS pass=5 n=46875 ms=1000 rate=46874 min=-3902 max=3682 mean=10 rms=917 overflows=0 idle=49688
+first: 00027b 0004ac fffeda 00013b 0000e7 00034c 000101 0004b4 
+STATS pass=6 n=46875 ms=1000 rate=46874 min=-3670 max=3825 mean=2 rms=1074 overflows=0 idle=49688
+first: 0001ca 0002bf 000475 0002f6 00035f 00058f 000321 ffff8b 
+STATS pass=7 n=46875 ms=1000 rate=46874 min=-3363 max=3484 mean=2 rms=885 overflows=0 idle=49688
+first: 000173 fffe2e fffeff fffe77 000354 fffdb7 ffff63 00003c 
+STATS pass=8 n=46875 ms=1000 rate=46874 min=-3192 max=3872 mean=9 rms=865 overflows=0 idle=49688
+first: fffaba fffa99 fffb00 fffc19 fffcbb fffae9 fffb72 fff6fe 
+STATS pass=9 n=46875 ms=1000 rate=46874 min=-3516 max=3771 mean=12 rms=1033 overflows=0 idle=49688
+first: ffff13 00020d fffeb8 00025f ffff3f fffed9 0001a3 ffffd1 
+STATS pass=10 n=46875 ms=1000 rate=46874 min=-3903 max=3973 mean=0 rms=924 overflows=0 idle=49688
+first: ffffbd 000318 00002a 000050 ffffb9 0000e6 00003f 000085 
+STATS pass=11 n=46875 ms=1000 rate=46874 min=-3907 max=3242 mean=0 rms=951 overflows=0 idle=49688
+first: 00031a 0005da 0002b1 000531 000795 0005ee 00065d 0005fc 
+STATS pass=12 n=46875 ms=1000 rate=46874 min=-4715 max=5313 mean=-6 rms=1024 overflows=0 idle=49688
+first: 0001f0 000097 ffff95 00022f fffe63 fffd8e 0002f5 00015d 
+STATS pass=13 n=46875 ms=1000 rate=46874 min=-3461 max=4175 mean=4 rms=922 overflows=0 idle=49688
+first: fffd6a fffcb1 fffef7 fffc79 fffb3e fffff0 fffbe1 fffdd1 
+STATS pass=14 n=46875 ms=1000 rate=46874 min=-4418 max=5024 mean=-4 rms=966 overflows=0 idle=49688
+first: 0001ef 000010 fffde5 fffed3 000241 ffff73 0003b6 000221 
+STATS pass=15 n=46875 ms=1000 rate=46874 min=-3954 max=3855 mean=-39 rms=1009 overflows=0 idle=49688
+first: 00017b 000196 0003b7 000269 ffff1f fffff4 000199 000472 
+STATS pass=16 n=46875 ms=1000 rate=46874 min=-4218 max=3645 mean=-2 rms=1118 overflows=0 idle=49688
+

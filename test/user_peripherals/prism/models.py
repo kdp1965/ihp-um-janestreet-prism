@@ -946,3 +946,69 @@ class RcIntegrator(Model):
             self.n += 1
             self.vmin = min(self.vmin, self.v)
             self.vmax = max(self.vmax, self.v)
+
+
+class I2sMic(Model):
+    ''' An I2S MEMS microphone (MSM261S4030H0 / INMP441 style) on the
+        chroma_i2s_mic pins: CK uo_out[ck], WS uo_out[ws], L/R uo_out[lr],
+        data on ui_in[da].  24-bit two's complement words in a 32-bit slot,
+        MSB first, the MSB one CK after the WS edge; the microphone drives
+        its half of the frame (WS == the L/R level) and the pad level
+        (0: the pull-down of a tri-stated line) elsewhere.  Data changes
+        `delay` clocks after CK's falling edge (the part's output delay).
+        `samples` are taken one per frame, cycling.  Records every CK
+        rising-edge clock (`rises`), every WS edge (`ws_edges`: clock,
+        new level, and whether CK fell in the same clock), the L/R levels
+        seen (`lr_levels`) and the samples it put on the line (`sent`). '''
+
+    def __init__(self, dut, samples, ck=1, ws=2, lr=3, da=1, delay=3, pad=0):
+        super().__init__(dut)
+        self.samples = list(samples)
+        self.ck, self.ws, self.lr, self.da = ck, ws, lr, da
+        self.delay, self.pad = delay, pad
+        self.rises, self.ws_edges, self.sent = [], [], []
+        self.lr_levels = set()
+        self.index = 0
+
+    def _next_sample(self):
+        v = self.samples[self.index % len(self.samples)]
+        self.index += 1
+        self.sent.append(v)
+        return v & 0xFFFFFF
+
+    async def run(self):
+        dut = self.dut
+        dut.ui_in[self.da].value = self.pad
+        prev = _uo_out(dut)
+        clock = 0
+        bit = None                      # position in the half: -1 the delay slot, 0 .. 23 data, 24 .. pad
+        word = 0
+        active = False
+        pending = []                    # (clock, level) the line takes after the output delay
+        while True:
+            await RisingEdge(dut.clk)
+            clock += 1
+            curr = _uo_out(dut)
+            ck_prev, ck = (prev >> self.ck) & 1, (curr >> self.ck) & 1
+            ws_prev, ws = (prev >> self.ws) & 1, (curr >> self.ws) & 1
+            lr = (curr >> self.lr) & 1
+            self.lr_levels.add(lr)
+            fell = ck_prev == 1 and ck == 0
+            if ck_prev == 0 and ck == 1:
+                self.rises.append(clock)
+            if ws != ws_prev:
+                self.ws_edges.append((clock, ws, fell))
+                active = ws == lr                                 # this half is ours
+                bit = -2                                          # this fall is the WS edge; the next starts the delay slot ... 
+                if active:
+                    word = self._next_sample()
+            if fell and bit is not None:
+                bit += 1                                          # ... -1 = the delay slot, 0 = the MSB one CK after the WS edge
+                if active and 0 <= bit < 24:
+                    level = (word >> (23 - bit)) & 1
+                else:
+                    level = self.pad
+                pending.append((clock + self.delay, level))
+            while pending and pending[0][0] <= clock:
+                dut.ui_in[self.da].value = pending.pop(0)[1]
+            prev = curr

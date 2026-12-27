@@ -1,11 +1,12 @@
 // =======================================================
-// PRISM CAN 2.0A receiver Chroma (v2, 2026-09-28: 12 states)
+// PRISM CAN 2.0A receiver Chroma (v2, 2026-09-28: 12 states; 13 since 2026-12-25)
 //
 // Receives standard (11-bit ID) data frames and acknowledges the good
 // ones.  RXD (1 = recessive, 0 = dominant) is ui_in[3]; TXD is uo_out[1] =
-// pin_out[0]
-// meaning "drive dominant" (1 only in the ACK slot; the board inverts it
-// for a transceiver's TXD and ANDs it with a transmitter's).
+// pin_out[0] with a transceiver's polarity: 1 = recessive, 0 = drive
+// dominant (only in the ACK slot).  The board ANDs it with a transmitter's
+// TXD into the transceiver (2026-12-25: was 1 = dominant, which held a real
+// bus dominant).
 //
 // Bit clock: count1 counts up and wraps at PRELOAD (= one bit time - 1),
 // so count1_term is a periodic tick; the sampler (CFG3: input 3, falling
@@ -30,17 +31,25 @@
 // data field, F1 = CRC field.  The tail (ACK delimiter + EOF) is 8 shifts
 // of a freshly loaded comm, ended by shift_term.
 //
-// Frame end: with the CRC register at 0 after the CRC field the ACK slot
-// is driven dominant from the delimiter's tick for 1.25 bit times (timer 2,
-// PRELOAD2 restart on entry into the ACK state, one-shot); the host
-// interrupt follows the EOF and the CRC register (0 = good) stays readable
-// until the next SOF.
+// Frame end: timer 2 (PRELOAD2 = 1.25 bit, restart on entry into the TD
+// state, periodic) ticks 1.25 bits after the last CRC bit's tick, i.e. at
+// the CRC delimiter's end (one bit later when the CRC's last five bits
+// were equal: a stuff bit follows them, count2 >= COMPARE says so at the
+// end of the field and the TDS state waits for its tick); with the CRC
+// register at 0 the ACK slot is then
+// driven dominant until the next tick (1.25 bits, into the first quarter
+// of the ACK delimiter), so a controller sampling at the usual 75-87.5 %
+// sees a recessive CRC delimiter, a dominant ACK slot and a recessive ACK
+// delimiter.  (2026-12-25: driving from the delimiter's own 75 % sample
+// tick was a form error for a real controller sampling at 87.5 %.)  The
+// host interrupt follows the EOF and the CRC register (0 = good) stays
+// readable until the next SOF.
 //
 // Host set-up (see test_can_rx): CFG1 = 0; CFG2 = slot 1 (input 17) = 15;
 // CFG3 = SMP_EN | SMP_SRC(3) | SMP_FALL | SMP_TIMER | SMP_PRESET(2) |
 // STUFF_EN; CONST = {19, 15, 0, 0}; COUNT3 mask byte = 0xF0; COMPARE = 4;
 // PRELOAD = bit - 1; PRELOAD2 = 1.25 bit - 2, restart on entry into the
-// ACK state, one-shot; CRC_POLY = 0x8B32, CRC_EXPECTED = 0.
+// TD state, periodic (no one-shot); CRC_POLY = 0x8B32, CRC_EXPECTED = 0.
 //
 // Not in v2: extended / remote frames, a DLC above 8 (counted as that many
 // bytes), error signalling, late-edge resynchronisation.
@@ -92,7 +101,7 @@ module chroma_can_rx
    // shifter's output bit, or 7 = this chroma leaves the pin alone
    localparam [2:0]  PIN_OUT0  = 3'd0, PIN_OUT1 = 3'd1, PIN_OUT2 = 3'd2, PIN_OUT3 = 3'd3;
    localparam [2:0]  PIN_COND0 = 3'd4, PIN_COND1 = 3'd5, PIN_SHIFT = 3'd6, PIN_OFF = 3'd7;
-   localparam [2:0]  UO1_SRC  = PIN_OUT0;       // TXD: drive dominant (the ACK slot)
+   localparam [2:0]  UO1_SRC  = PIN_OUT0;       // TXD: 0 = drive dominant (the ACK slot)
    localparam [2:0]  UO2_SRC  = PIN_OFF;
    localparam [2:0]  UO3_SRC  = PIN_OFF;
    localparam [2:0]  UO4_SRC  = PIN_OFF;
@@ -111,11 +120,12 @@ module chroma_can_rx
    localparam [3:0]  ST_EVENT   = 4'd4;    // end of the CRC, the data (-> CRC) or the header (INC -> CAP)
    localparam [3:0]  ST_CAP     = 4'd5;    // limit <= the DLC, comm cleared, phase = data
    localparam [3:0]  ST_CAP3    = 4'd6;    // DLC = 0: straight to the CRC field
-   localparam [3:0]  ST_TD      = 4'd7;    // the CRC delimiter's tick: ACK or not
-   localparam [3:0]  ST_ACK     = 4'd8;    // ACK slot: dominant until timer 2 ticks (1.25 bits)
-   localparam [3:0]  ST_TAIL    = 4'd9;    // ACK delimiter + EOF: 8 shifts
-   localparam [3:0]  ST_TAILC   = 4'd10;
-   localparam [3:0]  ST_END     = 4'd11;   // interrupt
+   localparam [3:0]  ST_TDS     = 4'd7;    // after the CRC: a stuff bit first when its last five bits were equal
+   localparam [3:0]  ST_TD      = 4'd8;    // the CRC delimiter: timer 2 marks its end, ACK or not
+   localparam [3:0]  ST_ACK     = 4'd9;    // ACK slot: dominant until timer 2 ticks again (1.25 bits)
+   localparam [3:0]  ST_TAIL    = 4'd10;   // ACK delimiter + EOF: 8 shifts
+   localparam [3:0]  ST_TAILC   = 4'd11;
+   localparam [3:0]  ST_END     = 4'd12;   // interrupt
 
    reg   [3:0]    curr_state, next_state;
 
@@ -124,6 +134,7 @@ module chroma_can_rx
    // =======================================================
    wire rxd         = in_data[3];    // RXD (1 = recessive)
    wire count1_term = in_data[10];   // the bit clock's tick
+   wire count2_cmp  = in_data[11];   // count2 >= COMPARE: five equal bits, a stuff bit is next
    wire f0          = in_data[12];   // phase: data field
    wire f1          = in_data[13];   // phase: CRC field
    wire shift_term  = in_data[14];   // 8 bits since the last comm load
@@ -136,7 +147,7 @@ module chroma_can_rx
    // =======================================================
    // Outputs
    // =======================================================
-   reg txd_dom;                // pin_out[0]: drive the bus dominant
+   reg txd;                    // pin_out[0]: TXD, 0 = drive the bus dominant
    reg count3_hi;              // pin_out[3]: count3 command bit 1
    reg latch;                  // OUT_LATCH: phase <= {cond_out[1:0]}
    reg fifo_push;              // OUT_FIFO_WR_RD
@@ -150,7 +161,7 @@ module chroma_can_rx
    reg ksel0;                  // OUT_K_SEL0: with the limit command, the masked comm load
    reg ksel1;                  // OUT_K_SEL1: with the limit command, the constant K[{1, ksel0}]
 
-   assign out_data[0]  = txd_dom;
+   assign out_data[0]  = txd;
    assign out_data[3]  = count3_hi;
    assign out_data[4]  = latch;
    assign out_data[5]  = fifo_push;
@@ -182,7 +193,7 @@ module chroma_can_rx
    begin
       next_state   = curr_state;
 
-      txd_dom      = 1'b0;
+      txd          = 1'b1;           // recessive
       count3_hi    = 1'b0;
       latch        = 1'b0;
       fifo_push    = 1'b0;
@@ -259,10 +270,10 @@ module chroma_can_rx
          begin
             cond_out[1] = 1'b1;               // (latched only in the data-done leg: phase = CRC)
             fifo_push = 1'b1;                 // INC leg: the header's last byte {ID0, RTR, IDE, r0, DLC}
-            if (f1)                           // CRC done: the delimiter is the next tick
+            if (f1)                           // CRC done: the delimiter (or a last stuff bit) is next
             begin
                fifo_push  = 1'b0;
-               next_state = ST_TD;
+               next_state = ST_TDS;
             end
             else if (f0)                      // data done: 15 CRC bits (K2), phase = CRC
             begin
@@ -304,20 +315,28 @@ module chroma_can_rx
          end
 
       // ---------------------------------------------------- tail: delimiter, ACK, EOF
-      ST_TD:                                  // the delimiter's tick: ACK a good CRC
+      ST_TDS:                                 // the CRC's last five bits equal: a stuff bit precedes the delimiter
          begin
-            if (count1_term && crc_ok)
+            if (!count2_cmp)
+               next_state = ST_TD;
+            else if (count1_term)             // the stuff bit's tick: the delimiter starts at its end
+               next_state = ST_TD;
+         end
+
+      ST_TD:                                  // timer 2 (restarted on entry) = the delimiter's end: ACK a good CRC
+         begin
+            if (tick2 && crc_ok)
                next_state = ST_ACK;
-            else if (count1_term && !crc_ok)  // no ACK: comm reloaded for the 8 tail shifts
+            else if (tick2 && !crc_ok)        // no ACK: comm reloaded for the 8 tail shifts
             begin
                comm_load  = 1'b1;             // K0
                next_state = ST_TAIL;
             end
          end
 
-      ST_ACK:                                 // dominant until timer 2 says the slot is over
+      ST_ACK:                                 // dominant until timer 2 ticks again (1.25 bits: the slot + a quarter)
          begin
-            txd_dom = 1'b1;
+            txd = 1'b0;
             if (tick2)
             begin
                comm_load  = 1'b1;             // K0: 8 tail shifts from here

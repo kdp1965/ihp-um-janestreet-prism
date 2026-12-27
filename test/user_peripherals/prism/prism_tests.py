@@ -8,7 +8,7 @@ from cocotb.triggers import ClockCycles, RisingEdge, FallingEdge
 
 from user_peripherals.prism.regs import *
 from user_peripherals.prism.bench import PrismTest
-from user_peripherals.prism.models import Shift74165, Shift74595, SpiMaster, UartRx, UartTx, Ws2812Slave, I2cSlave, I2cMaster, QspiSlave, OneWireSlave, JtagTap, SwdTarget, Ps2Device
+from user_peripherals.prism.models import Shift74165, Shift74595, SpiMaster, UartRx, UartTx, Ws2812Slave, I2cSlave, I2cMaster, QspiSlave, OneWireSlave, JtagTap, SwdTarget, Ps2Device, I2sMic
 from user_peripherals.prism.encoder import Encoder
 from user_peripherals.prism import usb_model as usb
 from user_peripherals.prism import eth_model as eth
@@ -53,6 +53,7 @@ from user_peripherals.prism.chroma_sddac import *
 from user_peripherals.prism.chroma_vga_ln import *
 from user_peripherals.prism.chroma_hdlc_rx import *
 from user_peripherals.prism.chroma_hdlc_tx import *
+from user_peripherals.prism.chroma_i2s_mic import *
 from user_peripherals.prism import can_model as can
 from user_peripherals.prism import spw_model as spw
 from user_peripherals.prism import hdlc_model as hdlc
@@ -1873,8 +1874,8 @@ class CanRxTest(PrismTest):
         await tqv.write_word_reg(REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(3) | CFG3_SMP_FALL | CFG3_SMP_TIMER |
                                            CFG3_SMP_PRESET(2) | CFG3_STUFF_EN)
         await tqv.write_word_reg(REG_CONST, (19 << 24) | (15 << 16))          # K3 = 19 header bits, K2 = 15 CRC bits
-        ack_si = can.state_with_default_output(chroma_can_rx, 0)         # the ACK state drives pin_out[0]
-        await tqv.write_word_reg(REG_PRELOAD2, 78 | (1 << 24) | (ack_si << 25) | (1 << 30))   # 1.25 bits, restart on entry, one-shot
+        td_si = can.state_with_default_output(chroma_can_rx, 0, 0) - 1  # TD = the state before ACK (TXD low) in case order
+        await tqv.write_word_reg(REG_PRELOAD2, 78 | T2_RELOAD | T2_STATE(td_si))   # 1.25 bits, periodic from the TD entry
         await tqv.write_word_reg(REG_COUNT3, 0xF0 << 16)                # limit loads keep comm[3:0] (the DLC)
         await tqv.write_byte_reg(REG_COMPARE, 4)                        # a run of five = stuff bit next
         await tqv.write_word_reg(REG_PRELOAD, 63)                       # one bit: the tick wraps at 63
@@ -1913,6 +1914,9 @@ class CanRxTest(PrismTest):
         self.log("two frames back to back with the minimum interframe space")
         await receive(0x101, [0x11], ifs=3)
         await receive(0x102, [0x22, 0x33], ifs=3)
+        self.log("CRCs ending in five equal bits: a stuff bit before the delimiter (ACK one bit later)")
+        await receive(0x010, [])                                        # CRC ...11111
+        await receive(0x016, [0x5A])                                    # CRC ...00000
         await bench.disable()
 
 
@@ -1930,7 +1934,7 @@ class CanTxTest(PrismTest):
 
     async def run(self):
         tqv, bench, dut = self.tqv, self.bench, self.dut
-        node = can.CanNode(dut, rxd=3, txd=2, ack_pin=1, bit_clocks=64)
+        node = can.CanNode(dut, rxd=3, txd=2, ack_pin=None, bit_clocks=64)   # no receiver shard: uo_out[1] is not a TXD
         dut.ui_in[3].value = 1
         await tqv.write_word_reg(REG_FIFO_ST, 0)                        # flush
         await tqv.write_byte_reg(REG_HOST, 0x00)
@@ -1986,6 +1990,9 @@ class CanTxTest(PrismTest):
         await check(0x7FF, [])
         self.log("0xFF / 0x00 patterns")
         await check(0x2AA, [0xFF, 0x00, 0xFF, 0x00, 0xAA, 0x55, 0x0F, 0xF0])
+        self.log("CRCs ending in five equal bits: a stuff bit after the CRC")
+        await check(0x010, [])                                          # CRC ...11111
+        await check(0x016, [0x5A])                                      # CRC ...00000
         self.log("nobody acknowledges: F0 stays 0")
         await check(0x555, [1, 2, 3, 4], ack=False)
         self.log("lost arbitration on ID bit 4 (the node drives it dominant)")
@@ -2027,8 +2034,8 @@ class CanLoopTest(PrismTest):
                                            CFG3_SMP_PRESET(2) | CFG3_STUFF_EN)
         await tqv.write_word_reg(REG_CONST, (19 << 24) | (15 << 16))
         await tqv.write_word_reg(REG_COUNT3, 0xF0 << 16)
-        ack_si = can.state_with_default_output(chroma_can_rx, 0)
-        await tqv.write_word_reg(REG_PRELOAD2, 78 | T2_RELOAD | T2_STATE(ack_si) | T2_ONESHOT)
+        td_si = can.state_with_default_output(chroma_can_rx, 0, 0) - 1  # TD = the state before ACK (TXD low)
+        await tqv.write_word_reg(REG_PRELOAD2, 78 | T2_RELOAD | T2_STATE(td_si))   # 1.25 bits, periodic from the TD entry
         # transmitter (shard 1)
         await tqv.write_word_reg(REG_CFG1 + SHARD1, 8 << 4)
         await tqv.write_word_reg(REG_CFG3 + SHARD1, CFG3_STUFF_EN | CFG3_STUFF_TX)
@@ -2063,6 +2070,7 @@ class CanLoopTest(PrismTest):
         await send(0x123, [0xDE, 0xAD, 0x42])
         await send(0x000, [0] * 8)
         await send(0x7FF, [])
+        await send(0x016, [0x5A])                                       # CRC ...00000: a stuff bit after the CRC
         await bench.disable()
         dut.ui_in[3].value = 0
 
@@ -6755,3 +6763,129 @@ class PrbsTest(PrismTest):
         for b in (0, SHARD1):
             await tqv.write_word_reg(REG_CFG3 + b, 0)
         dut.ui_in[2].value = 0
+
+
+# =============================================================================
+# I2S microphone receiver
+# =============================================================================
+class I2sMicTest(PrismTest):
+    """ chroma_i2s_mic: the I2S master for a MEMS microphone.  The I2sMic
+        model is the microphone (24-bit words in a 32-bit slot, MSB one CK
+        after the WS edge, left channel when L/R is low, tri-stated
+        elsewhere, a 3-clock output delay).  Checks: CK = clk / (2 (PRELOAD
+        + 1)) from the first edge on, WS = CK / 64 with its edges on CK's
+        falling edges, L/R low, a known sequence of samples (signs, full
+        scale, patterns, a ramp) arriving bit-exactly as byte triples MSB
+        first, the almost-full interrupt, the SRAM FIFO holding 40 samples,
+        and the framing surviving a pause in the host's reads. """
+    name = "I2S microphone chroma"
+
+    SAMPLES = [1, -1, 0x7FFFFF, -0x800000, 0, 0x123456, -0x123456, 0x555555, -0x2AAAAB,
+               0x00FF00, -0x00FF00, 0x000001, 0x800001 - 0x1000000] + [k * 0x010203 - 0x400000 for k in range(16)]
+
+    async def setup(self, preload, sram=False):
+        tqv, bench = self.tqv, self.bench
+        await bench.disable()
+        await tqv.write_word_reg(REG_PRELOAD, preload)
+        await tqv.write_byte_reg(REG_COMPARE, 31)                  # CK periods per WS half - 1
+        await tqv.write_byte_reg(REG_LIMIT3, 3)                    # bytes per sample
+        await tqv.write_word_reg(REG_CFG1, (4 << 20) | (1 << 26))  # input 21 = almost full at 12 bytes
+        await tqv.write_word_reg(REG_CFG2, 0)
+        await tqv.write_word_reg(REG_CFG3, 0)
+        await tqv.write_word_reg(REG_PRELOAD2, 0)
+        await tqv.write_word_reg(REG_FIFO_ST, 0)                   # flush
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await bench.load_chroma(chroma_i2s_mic, chroma_i2s_mic_ctrlReg, chroma_i2s_mic_pinmuxReg)
+        if sram:
+            await bench.disable()
+            await tqv.write_word_reg(REG_CFG0, chroma_i2s_mic_ctrlReg | (1 << 31))
+            await tqv.write_word_reg(REG_FIFO_ST, 0)
+            await bench.enable()
+
+    async def pop_samples(self, got):
+        """ every complete byte triple in the FIFO, as signed 24-bit values """
+        n = fifo_count(await self.tqv.read_word_reg(REG_FIFO_ST))
+        raw = [await self.tqv.read_byte_reg(REG_FIFO) for _ in range(n - n % 3)]
+        for k in range(0, len(raw), 3):
+            v = (raw[k] << 16) | (raw[k + 1] << 8) | raw[k + 2]
+            got.append(v - 0x1000000 if v & 0x800000 else v)
+        return n % 3
+
+    async def run(self):
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        PRELOAD = 9
+        CK = 2 * (PRELOAD + 1)                                      # 20 clocks: 3.0 MHz at 60 MHz
+        FRAME = 64 * CK
+        assert chroma_i2s_mic_ctrlReg == 0x0000d101, f"ctrl_reg {chroma_i2s_mic_ctrlReg:#x}"
+        await self.setup(PRELOAD)
+        mic = self.start(I2sMic(dut, self.SAMPLES))
+
+        self.log("the clocks: CK every 20 clocks, WS every 64 CK on falling edges, L/R low")
+        await self.clocks(3 * FRAME)
+        rises = mic.rises
+        gaps = [b - a for a, b in zip(rises, rises[1:])]
+        assert len(rises) >= 3 * 64 - 2, f"{len(rises)} CK rising edges in three frames"
+        assert all(g == CK for g in gaps), f"CK periods {sorted(set(gaps))}, expected {CK}"
+        ws = mic.ws_edges
+        assert len(ws) >= 5, f"WS edges {ws}"
+        assert all(fell for _, _, fell in ws), "a WS edge not on a falling edge of CK"
+        assert all(b[0] - a[0] == 32 * CK for a, b in zip(ws, ws[1:])), f"WS half periods {[b[0]-a[0] for a, b in zip(ws, ws[1:])]}"
+        assert all(a[1] != b[1] for a, b in zip(ws, ws[1:])), "WS did not alternate"
+        assert ws[0][1] == 0, "the first WS edge after enable is not the fall into the left half"
+        assert mic.lr_levels == {0}, f"L/R levels seen {mic.lr_levels}"
+        self.log(f"  {len(rises)} CK edges all {CK} clocks apart, WS edges every {32 * CK} clocks")
+
+        self.log("the samples: every byte triple matches the words the microphone sent")
+        got = []
+        for _ in range(26):
+            await self.clocks(FRAME)
+            await self.pop_samples(got)                        # (a partial triple may be in flight: left in the FIFO)
+        assert len(got) >= len(self.SAMPLES), f"{len(got)} samples received"
+        assert got == mic.sent[:len(got)], f"received {[hex(v & 0xFFFFFF) for v in got[:8]]} sent {[hex(v & 0xFFFFFF) for v in mic.sent[:8]]}"
+        assert not await bench.irq(), "interrupt while the FIFO was drained every frame"
+        self.log(f"  {len(got)} samples bit-exact, first {[hex(v & 0xFFFFFF) for v in got[:5]]}")
+
+        self.log("the almost-full interrupt: the reads stop until it fires (12 bytes), then the framing holds")
+        for _ in range(64):
+            await self.clocks(FRAME // 8)
+            if await bench.irq():
+                break
+        assert await bench.irq(), "no interrupt with the reads stopped"
+        st = await tqv.read_word_reg(REG_FIFO_ST)
+        assert 12 <= fifo_count(st) <= 15, f"FIFO holds {fifo_count(st)} bytes at the interrupt"
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        n1 = len(got)
+        await self.pop_samples(got)                            # drain at once: 16 bytes is five samples
+        for _ in range(6):
+            await self.clocks(FRAME)
+            await self.pop_samples(got)
+        assert len(got) >= n1 + 8, f"{len(got) - n1} samples after the pause"
+        assert got == mic.sent[:len(got)], f"samples after the pause: {[hex(v & 0xFFFFFF) for v in got[n1 - 1:n1 + 6]]} vs {[hex(v & 0xFFFFFF) for v in mic.sent[n1 - 1:n1 + 6]]}"
+        self.log(f"  interrupt at {fifo_count(st)} bytes, {len(got) - n1} more samples in order ({len(got)} in all)")
+
+        self.log("the SRAM FIFO (CFG0[31]): 40 samples collect, then drain in one go")
+        mic.stop()
+        await self.setup(PRELOAD, sram=True)
+        mic = self.start(I2sMic(dut, self.SAMPLES))
+        await self.clocks(41 * FRAME)
+        got = []
+        await self.pop_samples(got)
+        assert len(got) >= 40, f"{len(got)} samples from the SRAM FIFO"
+        assert got == mic.sent[:len(got)], "SRAM FIFO samples"
+        self.log(f"  {len(got)} samples, all in order")
+
+        self.log("PRELOAD 11: CK 2.5 MHz, three samples")
+        mic.stop()
+        await self.setup(11)
+        mic = self.start(I2sMic(dut, self.SAMPLES, delay=8))
+        await self.clocks(5 * 64 * 24)
+        got = []
+        await self.pop_samples(got)
+        gaps = set(b - a for a, b in zip(mic.rises, mic.rises[1:]))
+        assert gaps == {24}, f"CK periods {gaps}"
+        assert len(got) >= 3 and got == mic.sent[:len(got)], (got, mic.sent)
+        self.log(f"  CK period 24 clocks, {len(got)} samples bit-exact")
+        mic.stop()
+        await bench.disable()
+        await tqv.write_word_reg(REG_CFG0, chroma_i2s_mic_ctrlReg)
+        dut.ui_in[1].value = 0

@@ -1,0 +1,17 @@
+16 dump blocks, 16 STATS lines, rate 46875
+pass 0: n=4096 rms=   2556 LSB  peak    31.5 Hz  amp     635 LSB ( -82.4 dBFS)  peak/median  23.4 dB  H2  -10.8 dB
+pass 1: n=4096 rms=   2558 LSB  peak  1001.4 Hz  amp    3177 LSB ( -68.4 dBFS)  peak/median  45.0 dB  H2  -38.1 dB
+pass 2: n=4096 rms=   3061 LSB  peak  1001.4 Hz  amp    3895 LSB ( -66.7 dBFS)  peak/median  46.8 dB  H2  -38.5 dB
+pass 3: n=4096 rms=  15936 LSB  peak  1001.4 Hz  amp   22029 LSB ( -51.6 dBFS)  peak/median  53.5 dB  H2  -49.0 dB
+pass 4: n=4096 rms=  17255 LSB  peak  1001.4 Hz  amp   24924 LSB ( -50.5 dBFS)  peak/median  60.3 dB  H2  -52.9 dB
+pass 5: n=4096 rms=  10134 LSB  peak  2500.5 Hz  amp   13929 LSB ( -55.6 dBFS)  peak/median  54.1 dB  H2  -60.6 dB
+pass 6: n=4096 rms=  10599 LSB  peak  2500.5 Hz  amp   14387 LSB ( -55.3 dBFS)  peak/median  49.3 dB  H2  -47.0 dB
+pass 7: n=4096 rms=  13629 LSB  peak  2500.5 Hz  amp   19194 LSB ( -52.8 dBFS)  peak/median  62.7 dB  H2  -69.7 dB
+pass 8: n=4096 rms=   1272 LSB  peak    51.5 Hz  amp     495 LSB ( -84.6 dBFS)  peak/median  30.8 dB  H2  -18.4 dB
+pass 9: n=4096 rms=  37554 LSB  peak   440.6 Hz  amp   53040 LSB ( -44.0 dBFS)  peak/median  67.9 dB  H2  -64.1 dB
+pass 10: n=4096 rms=  37400 LSB  peak   440.6 Hz  amp   52654 LSB ( -44.0 dBFS)  peak/median  66.7 dB  H2  -67.1 dB
+pass 11: n=4096 rms=  37245 LSB  peak   440.6 Hz  amp   52590 LSB ( -44.1 dBFS)  peak/median  70.3 dB  H2  -64.1 dB
+pass 12: n=4096 rms=   4526 LSB  peak  5999.6 Hz  amp    6116 LSB ( -62.7 dBFS)  peak/median  52.0 dB  H2  -41.4 dB
+pass 13: n=4096 rms=   7327 LSB  peak  5999.6 Hz  amp   10279 LSB ( -58.2 dBFS)  peak/median  56.5 dB  H2  -45.5 dB
+pass 14: n=4096 rms=   5565 LSB  peak  5999.6 Hz  amp    7580 LSB ( -60.9 dBFS)  peak/median  51.6 dB  H2  -42.8 dB
+pass 15: n=4096 rms=   1318 LSB  peak   125.9 Hz  amp     378 LSB ( -86.9 dBFS)  peak/median  27.4 dB  H2   -5.9 dB

@@ -1,0 +1,40 @@
+rm -f results.xml
+"make" -f test_basic.mk results.xml
+make[1]: Entering directory '/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test'
+rm -f results.xml
+MODULE=user_peripherals.prism.test TESTCASE=test_i2s_mic TOPLEVEL=tb TOPLEVEL_LANG=verilog \
+         /usr/local/bin/vvp -M /usr/local/lib/python3.11/site-packages/cocotb/libs -m libcocotbvpi_icarus   sim_build/rtl/sim.vvp -fst 
+     -.--ns INFO     gpi                                ..mbed/gpi_embed.cpp:81   in set_program_name_in_venv        Did not detect Python virtual environment. Using system-wide Python interpreter
+     -.--ns INFO     gpi                                ../gpi/GpiCommon.cpp:101  in gpi_print_registered_impl       VPI registered
+     0.00ns INFO     cocotb                             Running on Icarus Verilog version 13.0 (stable)
+     0.00ns INFO     cocotb                             Running tests with cocotb v1.9.2 from /usr/local/opt/python@3.11/Frameworks/Python.framework/Versions/3.11/lib/python3.11/site-packages/cocotb
+     0.00ns INFO     cocotb                             Seeding Python random module with 1798357546
+/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/user_peripherals/prism/regs.py:206: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test/user_peripherals/prism/../../../chromas/tinyqv32.cfg' mode='r' encoding='UTF-8'>
+  _, _, _, fields = parse_items(open(os.path.join(chromas, "tinyqv32.cfg")).read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+     0.00ns INFO     cocotb.regression                  Found test user_peripherals.prism.test.test_i2s_mic
+     0.00ns INFO     cocotb.regression                  running test_i2s_mic (1/1)
+     0.00ns INFO     cocotb.tb                          Reset, latency 1
+  3400.00ns INFO     cocotb.tb                          Testing I2S microphone chroma
+666840.00ns INFO     cocotb.tb                              the clocks: CK every 20 clocks, WS every 64 CK on falling edges, L/R low
+728272.00ns INFO     cocotb.tb                                192 CK edges all 20 clocks apart, WS edges every 640 clocks
+728272.00ns INFO     cocotb.tb                              the samples: every byte triple matches the words the microphone sent
+1529608.00ns INFO     cocotb.tb                                41 samples bit-exact, first ['0x1', '0xffffff', '0x7fffff', '0x800000', '0x0']
+1529608.00ns INFO     cocotb.tb                              the almost-full interrupt: the reads stop until it fires (12 bytes), then the framing holds
+1825304.00ns INFO     cocotb.tb                                interrupt at 15 bytes, 15 more samples in order (56 in all)
+1825304.00ns INFO     cocotb.tb                              the SRAM FIFO (CFG0[31]): 40 samples collect, then drain in one go
+3559688.00ns INFO     cocotb.tb                                41 samples, all in order
+3559688.00ns INFO     cocotb.tb                              PRELOAD 11: CK 2.5 MHz, three samples
+4374808.00ns INFO     cocotb.tb                                CK period 24 clocks, 5 samples bit-exact
+4379288.00ns INFO     cocotb.regression                  test_i2s_mic passed
+4379288.00ns INFO     cocotb.regression                  **************************************************************************************************
+                                                         ** TEST                                      STATUS  SIM TIME (ns)  REAL TIME (s)  RATIO (ns/s) **
+                                                         **************************************************************************************************
+                                                         ** user_peripherals.prism.test.test_i2s_mic   PASS     4379288.00          44.15      99197.56  **
+                                                         **************************************************************************************************
+                                                         ** TESTS=1 PASS=1 FAIL=0 SKIP=0                        4379288.00          44.67      98027.82  **
+                                                         **************************************************************************************************
+                                                         
+FST info: dumpfile sim_build/rtl/tb.fst opened for output.
+make[1]: Leaving directory '/Users/Ken2/projects/tiny_tapeout/ihp-um-janestreet-prism-main/test'
+EXIT 0

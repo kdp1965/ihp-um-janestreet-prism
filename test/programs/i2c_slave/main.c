@@ -1,0 +1,211 @@
+/*
+ * i2c_slave: the PRISM I2C slave chroma (chroma_i2c_slave, 13 states on the
+ * edge-clocked sampler, unfractured) as an echo device on the test board's
+ * J_I2C header, driven by an external master.
+ *
+ * Lines, by the board's silkscreen (the slave chroma uses the board's own
+ * mapping, unlike chroma_i2c_master which swaps them for a plug-in OLED):
+ * J_I2C pin 3 SDA = line B (uo_out[2] = 1 pulls it low through the FET
+ * behind JP_OD_B, read back on ui_in[0]), pin 4 SCL = line A (read back on
+ * ui_in[2], the sampler's clock; the slave never drives it).  The master's
+ * ground to pin 1; pin 2 VPU is the pull-up supply, JP_VPU at 3V3 for a
+ * 3.3 V master.
+ *
+ * Protocol (an echo with a twist, so a loopback in the wiring cannot pass
+ * for the chip): bytes the master WRITES land in FIFO A; at the STOP the
+ * chroma interrupts, this program pops them, prints them and refills FIFO B
+ * (shard 1's, TX mode, 16 bytes) with each byte + 1, so the master's next
+ * READ returns the transform.  FIFO B starts out holding 0x10 .. 0x1F.  A
+ * read past what FIFO B holds returns 0xFF (K1).  Another address is NAKed.
+ *
+ * Host set-up (the chroma's header): K3 = the address, K1 = 0xFF, K0 = 0,
+ * COMPARE = 7 (the address compare after the seventh bit), CFG2 slots 1-3
+ * = comm == K3 (13), flag2 (14), comm[0] (5), CFG3 = sampler on input 2,
+ * rising edge, shift + count2, flag2 swaps the edge for reads.
+ *
+ * Master: tools/i2c_master_rp2350.py on the Tiny Tapeout demo board (GPIO 20
+ * SDA, GPIO 21 SCL = its ui_in[3] / ui_in[4] pins), run with
+ *   mpremote connect /dev/cu.usbmodemXXXX run tools/i2c_master_rp2350.py
+ * Chip side, from fpga/arty_a7:
+ *   /usr/local/bin/python3.11 board_test.py ../../test/i2c_slave.hex console 60 /dev/cu.usbserial-210319A288761
+ */
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <uart.h>
+#include <gpio.h>
+#include "tqv_prism.h"
+
+extern const uint32_t chroma_i2c_slave[];
+extern const uint32_t chroma_i2c_slave_ctrlReg;
+extern const uint32_t chroma_i2c_slave_pinmuxReg;
+
+#ifndef CLK_MHZ
+#define CLK_MHZ                 60
+#endif
+#ifndef ADDR
+#define ADDR                    0x42
+#endif
+
+#define CLK_HZ                  (CLK_MHZ * 1000000u)
+#define RDCYCLE_HZ              (CLK_HZ / 8u)                          /* rdcycle counts instruction cycles */
+#define MS_CYCLES               (RDCYCLE_HZ / 1000u)
+
+#define SH1(r)                  (PRISM_SHARD_BASE(1) + (r))
+#define PRISM_REG_CONST         (PRISM_SHARD_BASE(0) + PRISM_SH_CONST)
+#define PRISM_REG_CFG2          (PRISM_SHARD_BASE(0) + PRISM_SH_CFG2)
+#define PRISM_REG_CFG3          (PRISM_SHARD_BASE(0) + PRISM_SH_CFG3)
+
+/* CFG3[27:16]: the edge-clocked sampler (docs/prism_interface.md section 4p) */
+#define CFG3_SMP_EN             (1u << 16)
+#define CFG3_SMP_SRC(n)         (((n) & 0x1fu) << 17)
+#define CFG3_SMP_RISE           (0u << 22)
+#define CFG3_SMP_SHIFT          (1u << 24)
+#define CFG3_SMP_CNT2           (1u << 25)
+#define CFG3_SMP_INV            (1u << 28)                             /* flag2 swaps the edge */
+
+#define FIFO_DEPTH              16
+
+static void cputs(const char *s) { while (*s) uart_putc(*s++); }
+static void put_hex(uint32_t v, int digits)
+{
+    static const char hex[] = "0123456789abcdef";
+    for (int i = digits - 1; i >= 0; i--) uart_putc(hex[(v >> (4 * i)) & 0xf]);
+}
+static void put_dec(uint32_t v)
+{
+    char buf[11]; int i = 10; buf[i] = 0;
+    do { buf[--i] = '0' + v % 10; v /= 10; } while (v);
+    cputs(buf + i);
+}
+static uint32_t elapsed(uint32_t since) { return (uint32_t)(read_cycle() - since); }
+static uint32_t state(void) { return PRISM_DBGS_CURR_SI(prism_read(PRISM_REG_DBG_STATUS)); }
+
+static uint32_t fifo_a_count(void) { return PRISM_FIFO_COUNT(prism_read(PRISM_REG_FIFO_STATUS)); }
+static uint32_t fifo_b_count(void) { return PRISM_FIFO_COUNT(prism_read(SH1(PRISM_SH_FIFO_STATUS))); }
+
+/* FIFO B <= the bytes the next read returns */
+static void load_b(const uint8_t *data, int n)
+{
+    prism_write(SH1(PRISM_SH_FIFO_STATUS), 0);                            /* flush B */
+    for (int i = 0; i < n && i < FIFO_DEPTH; i++) prism_write_byte(SH1(PRISM_SH_FIFO), data[i]);
+}
+
+static uint32_t slave_setup(void)
+{
+    uint32_t errors;
+
+    prism_write(PRISM_REG_CTRL, 0);
+    errors = prism_load_chroma(chroma_i2c_slave, PRISM_STATES);
+    prism_write(PRISM_REG_FRAC_CFG, 0);
+    prism_write(PRISM_REG_OUT_MASK0, 0x1FFFFF);
+    prism_write(PRISM_REG_COND_MASK0, 0x3);
+    prism_write(PRISM_REG_PINMUX, chroma_i2c_slave_pinmuxReg);
+    prism_write(PRISM_REG_CFG0, chroma_i2c_slave_ctrlReg);
+    prism_write(SH1(PRISM_SH_CFG0), PRISM_CFG_FIFO_DIR_TX);                /* FIFO B: the bytes to be read */
+    prism_write(PRISM_REG_CFG2, (13u << 4) | (14u << 8) | (5u << 12));     /* slots 1-3: comm == K3, flag2, comm[0] */
+    prism_write(PRISM_REG_CONST, ((uint32_t)ADDR << 24) | 0xFF00);        /* K3 = address, K1 = 0xFF, K0 = 0 */
+    prism_write_byte(PRISM_REG_COMPARE, 7);
+    prism_write(PRISM_REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(2) | CFG3_SMP_RISE | CFG3_SMP_SHIFT | CFG3_SMP_CNT2 | CFG3_SMP_INV);
+    prism_write(PRISM_REG_FIFO_STATUS, 0);                                /* flush A */
+    prism_write(SH1(PRISM_SH_FIFO_STATUS), 0);                            /* flush B */
+    prism_write_byte(PRISM_REG_HOST, 0);
+    prism_write_byte(PRISM_REG_INT_CLR, 0x80);
+    prism_write(PRISM_REG_CTRL, PRISM_CTRL_ENABLE);
+    prism_claim_pins(1u << 2);                                            /* uo_out[2]: the SDA pull-low */
+    return errors;
+}
+
+#ifndef EDGES
+#define EDGES 0
+#endif
+#if EDGES
+/* make DEFS=-DEDGES=1: no chroma, the sampler counts rising edges on input EDGES_SRC into
+   count2 (cleared and printed every 2 s with the lines' levels) while the master toggles
+   one line at a time: edges counted on a line that did not move are crosstalk */
+#ifndef EDGES_SRC
+#define EDGES_SRC 2
+#endif
+int main(void)
+{
+    cputs("\r\nEDGE COUNT on input "); put_dec(EDGES_SRC); cputs(" (ui0 = SDA, ui2 = SCL)\r\n");
+    if (0) { slave_setup(); load_b(0, 0); fifo_a_count(); fifo_b_count(); state(); put_hex(0, 0); }   /* keep -Werror quiet */
+    static const uint32_t null_chroma[PRISM_STATES * PRISM_STEW_WORDS] = { 0 };          /* every state: stay, no outputs */
+    prism_write(PRISM_REG_CTRL, 0);
+    prism_load_chroma(null_chroma, PRISM_STATES);                         /* the table left by the last program would clear count2 */
+    prism_write(PRISM_REG_FRAC_CFG, 0);
+    prism_write(PRISM_REG_OUT_MASK0, 0);
+    prism_write(PRISM_REG_COND_MASK0, 0);
+    prism_write(PRISM_REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(EDGES_SRC) | CFG3_SMP_RISE | CFG3_SMP_CNT2);
+    prism_write_byte(PRISM_REG_COUNT2, 0);
+    prism_write(PRISM_REG_CTRL, PRISM_CTRL_ENABLE);
+    for (uint32_t t = 0;; t += 2) {
+        uint32_t hi = 0, n = 0;
+        for (uint32_t t0 = read_cycle(); elapsed(t0) < 2000 * MS_CYCLES; n++)
+            if (prism_read(PRISM_REG_IN_DATA) & (1u << EDGES_SRC)) hi++;
+        uint32_t c = prism_read_byte(PRISM_REG_COUNT2);
+        prism_write_byte(PRISM_REG_COUNT2, 0);
+        cputs("  t="); put_dec(t); cputs("s count2 "); put_dec(c);
+        cputs("  input high "); put_dec(hi * 100 / n); cputs(" % of "); put_dec(n); cputs(" polls\r\n");
+    }
+}
+#else
+int main(void)
+{
+    uint8_t rx[FIFO_DEPTH], tx[FIFO_DEPTH];
+
+    cputs("\r\nI2C SLAVE START clk "); put_dec(CLK_MHZ); cputs(" MHz, address 0x"); put_hex(ADDR, 2); cputs("\r\n");
+    uint32_t errors = slave_setup();
+    cputs(errors ? "  FAIL" : "  PASS"); cputs(" chroma loaded\r\n");
+    for (uint32_t t0 = read_cycle(); elapsed(t0) < MS_CYCLES; ) ;
+    uint32_t in = prism_read(PRISM_REG_IN_DATA);
+    cputs("  idle lines: SDA (ui0) = "); put_dec(in & 1); cputs(", SCL (ui2) = "); put_dec((in >> 2) & 1);
+    cputs("  (both should be 1: the master connected, JP_VPU set, JP_OD_B fitted)\r\n");
+
+    for (int i = 0; i < FIFO_DEPTH; i++) tx[i] = (uint8_t)(0x10 + i);
+    load_b(tx, FIFO_DEPTH);
+    cputs("  FIFO B holds 10..1f; a write of N bytes makes the next read return each + 1\r\n");
+    cputs("  waiting for the master\r\n");
+
+    uint32_t writes = 0, reads = 0, bytes = 0, resets = 0;
+    uint32_t last_si = 0, t_change = read_cycle();
+    for (;;) {
+        /* a slave derailed mid-byte (an extra or a missing SCL edge) can sit in an ACK state
+           holding SDA low with the master gone: after 50 ms in one non-idle state, restart
+           the chroma (FIFO B kept) and say so */
+        uint32_t si = state();
+        if (si != last_si) { last_si = si; t_change = read_cycle(); }
+        else if (si != 0 && elapsed(t_change) > 50 * MS_CYCLES) {
+            prism_write(PRISM_REG_CTRL, 0);
+            prism_write(PRISM_REG_FIFO_STATUS, 0);                        /* flush A: a partial byte */
+            prism_write_byte(PRISM_REG_INT_CLR, 0x80);
+            prism_write(PRISM_REG_CTRL, PRISM_CTRL_ENABLE);
+            resets++;
+            cputs("  STUCK in state "); put_dec(si); cputs(" for 50 ms: chroma restarted (");
+            put_dec(resets); cputs(")\r\n");
+            last_si = 0; t_change = read_cycle();
+            continue;
+        }
+        if (!(prism_read(PRISM_REG_INT_STATUS) & 1)) continue;             /* the STOP, or the master's NAK ending a read */
+        prism_write_byte(PRISM_REG_INT_CLR, 0x80);
+        uint32_t n = fifo_a_count();
+        if (n) {
+            if (n > FIFO_DEPTH) n = FIFO_DEPTH;
+            for (uint32_t i = 0; i < n; i++) { rx[i] = prism_read_byte(PRISM_REG_FIFO); tx[i] = (uint8_t)(rx[i] + 1); }
+            load_b(tx, (int)n);                                           /* before printing: the master reads soon */
+            writes++; bytes += n;
+            cputs("  write "); put_dec(n); cputs(":");
+            for (uint32_t i = 0; i < n; i++) { uart_putc(' '); put_hex(rx[i], 2); }
+            cputs("  -> B reloaded\r\n");
+        } else {
+            reads++;
+            cputs("  read done, FIFO B left "); put_dec(fifo_b_count());
+            cputs(", state "); put_dec(state()); cputs("\r\n");
+        }
+        if (((writes + reads) & 31) == 0) {
+            cputs("  totals: "); put_dec(writes); cputs(" writes, "); put_dec(bytes); cputs(" bytes, ");
+            put_dec(reads); cputs(" reads, "); put_dec(resets); cputs(" resets\r\n");
+        }
+    }
+}
+#endif

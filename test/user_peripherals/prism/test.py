@@ -347,3 +347,11 @@ async def test_sdadc(dut):
 @cocotb.test(skip=GATE_LEVEL)             # white-box: Peek reads the shard's state
 async def test_sddac(dut):
     await run(dut, SdDacTest)
+
+
+# ---- I2S MEMS microphone receiver (2026-12-27) ----
+from user_peripherals.prism.prism_tests import I2sMicTest
+
+@cocotb.test(skip=NO_SRAM)                # pins and registers only: runs at gate level too
+async def test_i2s_mic(dut):
+    await run(dut, I2sMicTest)
