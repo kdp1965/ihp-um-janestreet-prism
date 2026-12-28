@@ -866,6 +866,37 @@ class I2cSlaveDebTest(I2cSlaveTest):
         await self.exercise(master, fast_half=36)
 
 
+class I2cSlaveDeb400Test(I2cSlaveDebTest):
+    ''' The 27-state chroma against the RP2350 master's 400 kHz clock as the
+        Saleae measured it on 2026-12-27 (SCL high 1.13 us = 68 clocks, low
+        1.63 us = 98, SDA hold 300 ns = 18) seen through the test board's
+        read-back lag (about 170 ns = 10 clocks), clean lines.  On the board
+        the 12-clock qualifying time NAKs the first data byte of every write
+        at this speed while 8 clocks passes everything; this test is the
+        simulation of that board run. '''
+    name = "i2c_slave_deb Chroma at the RP2350's 400 kHz timing, 12-clock qualification"
+    QUALIFY = 12
+    LAG, LAG_RISE, GLITCH = 10, 10, 0        # I2C400_LAG / _LAG_RISE / _GLITCH / _QUAL in the environment override these
+
+    async def run(self):
+        import os
+        self.QUALIFY = int(os.environ.get("I2C400_QUAL", self.QUALIFY))
+        lag = int(os.environ.get("I2C400_LAG", self.LAG)); lag_rise = int(os.environ.get("I2C400_LAG_RISE", self.LAG_RISE))
+        glitch = int(os.environ.get("I2C400_GLITCH", self.GLITCH))
+        half = int(os.environ.get("I2C400_HALF", 68)); low = int(os.environ.get("I2C400_LOW", 98))
+        self.log(f"400 kHz timing: SCL high {half} low {low} clocks, qualify {self.QUALIFY}, lag fall {lag} rise {lag_rise}, glitch {glitch}")
+        await self.tqv.write_byte_reg(REG_HOST, 0x00)
+        master = self.start(I2cMaster(self.dut, half=half, low=low, hold=18, lag=lag, lag_rise=lag_rise, glitch=glitch, scl_in=2))
+        await self.setup_deb()
+        await self.exercise(master, fast_half=half)
+
+
+class I2cSlaveDeb400Q8Test(I2cSlaveDeb400Test):
+    ''' The same with the 8-clock qualifying time the board passes with '''
+    name = "i2c_slave_deb Chroma at the RP2350's 400 kHz timing, 8-clock qualification"
+    QUALIFY = 8
+
+
 class I2cSlaveGlitchTeethTest(I2cSlaveTest):
     ''' The teeth of I2cSlaveDebTest: the 13-state chroma (every sampler
         edge shifts a bit) on the same bouncing bus, same seed, same clock.

@@ -320,9 +320,17 @@ class I2cMaster(Model):
         board puts it.  Every bounce is drawn from a random.Random(`seed`),
         so a run is reproducible; `bounces` counts them per line. '''
 
-    def __init__(self, dut, half=16, hold=3, scl_in=1, sda_in=0, glitch=0, seed=20261227):
+    def __init__(self, dut, half=16, hold=3, scl_in=1, sda_in=0, glitch=0, seed=20261227, low=None, lag=0, lag_rise=None):
         super().__init__(dut)
         self.half, self.hold = half, hold
+        # `low` (clocks): the SCL low time when it differs from the high time `half` (the RP2350's
+        # controller at 400 kHz: 68 high, 98 low, hold 18 = 1.13 / 1.63 us / 300 ns, Saleae 2026-12-27);
+        # `lag` (clocks): the chip sees every line level this many clocks late (the test board's 10 k
+        # read-back into the FPGA pin: about 170 ns = 10 clocks)
+        self.low = half + hold if low is None else low   # default: the SCL low time the model always had
+        self.lag = lag                                    # the falling edge's lag (the FET pulls the line down fast)
+        self.lag_rise = lag if lag_rise is None else lag_rise   # the rising edge's: the pull-up's ramp through the
+        self._dly = {'sda': [1] * (max(lag, self.lag_rise) + 1), 'scl': [1] * (max(lag, self.lag_rise) + 1)}   # read-back RC
         self.scl_in, self.sda_in = scl_in, sda_in   # ui_in pins carrying the line levels
         self.scl_low = False                     # the master pulling SCL low
         self.sda_low = False                     # the master pulling SDA low
@@ -355,19 +363,29 @@ class I2cMaster(Model):
             return level ^ 1
         return level
 
+    def _lagged(self, line, level):
+        ''' The level the chip's pin shows: a rising edge `lag_rise` clocks after the bus,
+            a falling edge `lag` clocks after it (a shift register per line, read at
+            two depths: the pin is low if either tap is low) '''
+        if not self.lag and not self.lag_rise:
+            return level
+        d = self._dly[line]
+        d.append(level); d.pop(0)
+        return d[-1 - self.lag] & d[-1 - self.lag_rise]
+
     async def run(self):
         while True:
             await RisingEdge(self.dut.clk)
             uo = int(self.dut.uo_out.value)
             self.sda = 0 if (self.sda_low or (uo >> 2) & 1) else 1
-            self.dut.ui_in[self.sda_in].value = self._bounced('sda', self.sda)
-            self.dut.ui_in[self.scl_in].value = self._bounced('scl', 0 if self.scl_low else 1)
+            self.dut.ui_in[self.sda_in].value = self._bounced('sda', self._lagged('sda', self.sda))
+            self.dut.ui_in[self.scl_in].value = self._bounced('scl', self._lagged('scl', 0 if self.scl_low else 1))
 
     async def send_start(self):
         ''' START, or a repeated START when SCL is currently low '''
         if self.scl_low:
             self.sda_low = False
-            await self.clocks(self.half)
+            await self.clocks(self.low - self.hold)
             self.scl_low = False
             await self.clocks(self.half)
         self.sda_low = True                      # SDA falls while SCL is high
@@ -376,16 +394,17 @@ class I2cMaster(Model):
         await self.clocks(self.half)
 
     async def write_byte(self, byte):
-        ''' 8 bits MSB first, then the slave's ACK (True) / NAK (False) '''
+        ''' 8 bits MSB first, then the slave's ACK (True) / NAK (False).  SDA
+            moves `hold` clocks after SCL falls, SCL rises `low` clocks after it fell '''
         for i in range(8):
             self.sda_low = not ((byte >> (7 - i)) & 1)
-            await self.clocks(self.half)
+            await self.clocks(self.low - self.hold)
             self.scl_low = False
             await self.clocks(self.half)
             self.scl_low = True
             await self.clocks(self.hold)
         self.sda_low = False                     # release for the ACK
-        await self.clocks(self.half)
+        await self.clocks(self.low - self.hold)
         self.scl_low = False
         await self.clocks(self.half)
         ack = (self.sda == 0)
@@ -398,14 +417,14 @@ class I2cMaster(Model):
         self.sda_low = False
         value = 0
         for _ in range(8):
-            await self.clocks(self.half)
+            await self.clocks(self.low - self.hold)
             self.scl_low = False
             await self.clocks(self.half)
             value = (value << 1) | self.sda
             self.scl_low = True
             await self.clocks(self.hold)
         self.sda_low = ack
-        await self.clocks(self.half)
+        await self.clocks(self.low - self.hold)
         self.scl_low = False
         await self.clocks(self.half)
         self.scl_low = True
@@ -415,7 +434,7 @@ class I2cMaster(Model):
 
     async def send_stop(self):
         self.sda_low = True                      # SDA low while SCL low ...
-        await self.clocks(self.half)
+        await self.clocks(self.low - self.hold)
         self.scl_low = False                     # ... SCL up ...
         await self.clocks(self.half)
         self.sda_low = False                     # ... SDA up: STOP

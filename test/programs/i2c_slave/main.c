@@ -58,7 +58,9 @@ extern const uint32_t chroma_i2c_slave_deb_pinmuxReg;
 #define CHROMA_CTRL             chroma_i2c_slave_deb_ctrlReg
 #define CHROMA_PINMUX           chroma_i2c_slave_deb_pinmuxReg
 #ifndef QUAL_CLOCKS
-#define QUAL_CLOCKS             12u                                    /* 200 ns at 60 MHz: longer than the bounce, well inside SCL high (>= 600 ns at 400 kHz) */
+#define QUAL_CLOCKS             8u                                     /* 133 ns at 60 MHz: longer than the board's bounce (2.2 k pull-ups), and the value
+                                                                          that passes 10 / 100 / 400 kHz on the board; 12 (200 ns) passes 10 / 100 kHz but at
+                                                                          400 kHz NAKs the first data byte of every write (2026-12-28, cause open) */
 #endif
 #else
 extern const uint32_t chroma_i2c_slave[];
@@ -209,8 +211,12 @@ int main(void)
     cputs("  FIFO B holds 10..1f; a write of N bytes makes the next read return each + 1\r\n");
     cputs("  waiting for the master\r\n");
 
-    uint32_t writes = 0, reads = 0, bytes = 0, resets = 0;
+    uint32_t writes = 0, reads = 0, bytes = 0, resets = 0, short_writes = 0;
     uint32_t last_si = 0, t_change = read_cycle();
+#ifdef QUIET
+    uint32_t t_poll = read_cycle(), poll_max = 0, t_last_irq = 0, pending_summary = 0;
+    cputs("  QUIET: no printing while the master is active, a summary 200 ms after the last transaction\r\n");
+#endif
     for (;;) {
         /* a slave derailed mid-byte (an extra or a missing SCL edge) can sit in an ACK state
            holding SDA low with the master gone: after 50 ms in one non-idle state, restart
@@ -228,24 +234,56 @@ int main(void)
             last_si = 0; t_change = read_cycle();
             continue;
         }
-        if (!(prism_read(PRISM_REG_INT_STATUS) & 1)) continue;             /* the STOP, or the master's NAK ending a read */
+#ifdef QUIET
+        /* QUIET: nothing is printed while the master is active (a UART line costs ~1 ms, longer than
+           the master's gap between a read and its next write at 400 kHz, and a late service of the
+           read-end interrupt pops a write in progress); the per-transaction lines are replaced by a
+           summary once the bus has been quiet for 200 ms, with the longest poll gap seen */
+        uint32_t t_now = read_cycle();
+        if ((uint32_t)(t_now - t_poll) > poll_max) poll_max = (uint32_t)(t_now - t_poll);
+        t_poll = t_now;
+        if (pending_summary && elapsed(t_last_irq) > 200 * MS_CYCLES) {
+            pending_summary = 0;
+            cputs("  summary: "); put_dec(writes); cputs(" writes ("); put_dec(bytes); cputs(" bytes, ");
+            put_dec(short_writes); cputs(" not 8 long), "); put_dec(reads); cputs(" reads, ");
+            put_dec(resets); cputs(" resets, longest poll gap "); put_dec(poll_max * 8 / (CLK_HZ / 1000000)); cputs(" us\r\n");
+            poll_max = 0;
+        }
+#endif
+        if (!(prism_read(PRISM_REG_INT_STATUS) & 1)) continue;             /* STOP, repeated START, or the master's NAK ending a read */
+        uint32_t t_svc = read_cycle();
+#ifdef QUIET
+        t_last_irq = t_svc; pending_summary = 1;
+#endif
         prism_write_byte(PRISM_REG_INT_CLR, 0x80);
         uint32_t n = fifo_a_count();
         if (n) {
             if (n > FIFO_DEPTH) n = FIFO_DEPTH;
             for (uint32_t i = 0; i < n; i++) { rx[i] = prism_read_byte(PRISM_REG_FIFO); tx[i] = (uint8_t)(rx[i] + 1); }
             load_b(tx, (int)n);                                           /* before printing: the master reads soon */
+            uint32_t svc_us = elapsed(t_svc) * 8 / (CLK_HZ / 1000000);     /* rdcycle counts clk / 8 */
             writes++; bytes += n;
+            if (n != 8 && n != 1) short_writes++;
+#ifndef QUIET
             cputs("  write "); put_dec(n); cputs(":");
             for (uint32_t i = 0; i < n; i++) { uart_putc(' '); put_hex(rx[i], 2); }
-            cputs("  -> B reloaded\r\n");
+            cputs("  -> B reloaded in "); put_dec(svc_us); cputs(" us\r\n");
+#else
+            (void)svc_us;
+#endif
         } else {
             reads++;
+#ifndef QUIET
             cputs("  read done, FIFO B left "); put_dec(fifo_b_count());
             cputs(", state "); put_dec(state()); cputs("\r\n");
+#endif
         }
+#ifdef QUIET
+        if (0) { fifo_b_count();
+#else
         if (((writes + reads) & 31) == 0) {
-            cputs("  totals: "); put_dec(writes); cputs(" writes, "); put_dec(bytes); cputs(" bytes, ");
+#endif
+            cputs("  totals: "); put_dec(writes); cputs(" writes ("); put_dec(short_writes); cputs(" not 8 long), "); put_dec(bytes); cputs(" bytes, ");
             put_dec(reads); cputs(" reads, "); put_dec(resets); cputs(" resets\r\n");
         }
     }

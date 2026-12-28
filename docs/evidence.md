@@ -93,7 +93,7 @@ reaches.  Pins, datapath use and host protocol per chroma are in
 | `spi_master` | 17 | unfractured | `test_spi_master` | pass | W25Q128 on the test board, `test/programs/spi`: 03h / 0Bh / 6Bh / EBh reads, erase, 02h / 32h programs, 739 frames 0 errors at 15 MHz; 30 MHz reads one bit late (the 2026-12-24 "30 MHz works" was of erased flash, retracted in the log); NuttX QSPI + SmartFS `fstest` (2026-12-24) | board-measured |
 | `i2c_master` | 25 | unfractured | `test_i2c_master` | pass | SSD1306 OLED, `test/programs/i2c`, 20 / 100 / 400 kHz, 271 frames 0 failures after the 1 nF came off line A (2026-12-25) | board-measured |
 | `i2c_slave` | 13 | unfractured | `test_i2c_slave` | pass | RP2350 master, `test/programs/i2c_slave`: scan, NAK and short writes right; 8-byte write-read pairs fail from read-back bounce on the unfiltered board (2 extra SCL edges per 100, 15 per 100 on SDA, measured with an edge-count chroma; a 22 pF filter made SCL 12 per 100, removed again) (2026-12-27) | simulated-only (board fault: the read-back has no hysteresis) |
-| `i2c_slave_deb` | 27 | unfractured | `test_i2c_slave_deb` (bouncing lines), `test_i2c_slave_glitch_teeth` (the 13-state chroma on them, `expect_fail`) | not yet run | RP2350 master, `test/i2c_slave_deb.hex` (2026-12-27): every check at 10 and 100 kHz (40 of 40 8-byte pairs, FIFO-empty read, repeated-START read; the 13-state chroma: 34 of 40 bad); 400 kHz fails with either chroma (the bus edge under the 4.7 k pull-ups, not the chroma) | board-measured at 10 / 100 kHz |
+| `i2c_slave_deb` | 27 | unfractured | `test_i2c_slave_deb` (bouncing lines), `test_i2c_slave_glitch_teeth` (the 13-state chroma on them, `expect_fail`) | not yet run | RP2350 master, `test/i2c_slave_deb.hex` (2026-12-27): every check at 10, 100 and 400 kHz with 2.2 k pull-ups, COMPARE 8 and the quiet program (123 writes, 0 errors; the 13-state chroma: 7-11 short writes per leg); the 400 kHz failures of 2026-12-27 were the program's UART printing (Saleae: clean bus) and COMPARE 12, which NAKs the first data byte at 400 kHz (cause open, log) | board-measured at 10 / 100 / 400 kHz |
 | `onewire` | 16 | unfractured | `test_onewire` | pass | none | simulated-only |
 | `ws2812` | 8 | one shard | `test_ws2812`, `test_fractured` | pass | 7-LED NeoPixel Jewel, `test/programs/ws2812`, Saleae: every frame decoded right, pulse widths in the datasheet windows (2026-12-25) | board-measured |
 | `encoder` | 5 | one shard | `test_encoder`, `test_fractured` | pass | EC11 on the test board, `test/programs/encoder`, count-exact over eight revolutions; `docs/notes/encoder_board_notes.md` (2026-12-24) | board-measured |
@@ -253,12 +253,13 @@ Tapeout mux are modelled, not measured).
    read-back gets hysteresis or the sampler clock a spike filter (log, I2C
    slave section).  The chroma-level answer, `i2c_slave_deb` (every SCL
     edge, level and START / STOP qualified in states for COMPARE clocks),
-    passes its simulation with the bounce modelled and, on the same board
-    the same night, every check of the RP2350 master at 10 and 100 kHz (40
-    of 40 8-byte pairs, FIFO-empty read, repeated-START read).  Still open:
-    400 kHz, which fails with either chroma and is the bus edge under the
-    4.7 k pull-ups (2.2 k is the next experiment), and the 13-state chroma
-    itself, which stays board-limited.
+    passes its simulation with the bounce modelled and, on the board with
+    2.2 k pull-ups (2026-12-28), every check of the RP2350 master at 10,
+    100 and 400 kHz with COMPARE = 8 and a test program that does not
+    print during traffic (the printing had been the 400 kHz failure).
+    Still open: COMPARE = 12 fails at 400 kHz on the board for a reason
+    the simulation does not show (log), and the 13-state chroma stays
+    board-limited.
 5. **Test-board erratum U7**: the '126's gate 3 has OE and A swapped by the
    schematic generator, so JTAG needs a wire and SWD needs its pins swapped
    in the chroma until the board is respun (log, JTAG section).

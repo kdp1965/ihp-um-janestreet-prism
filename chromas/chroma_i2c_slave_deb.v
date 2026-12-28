@@ -89,17 +89,24 @@
 // that long after the SCL edge, inside the half period the I2C timing
 // guarantees (SCL high >= 600 ns, SCL low >= 1300 ns at 400 kHz; 4000 /
 // 4700 ns at 100 kHz).  Bounds at 60 MHz: COMPARE must be longer than
-// the bounce (on the test board they last 100-200 ns: COMPARE = 6 let one
-// 8-byte frame in 10-40 through, 12 none, measured 2026-12-27; a 22 pF
-// slowed edge, 300 ns) and shorter than SCL high minus the latency:
+// the bounce (on the test board with 4.7 k pull-ups they last 100-200 ns:
+// COMPARE = 6 let one 8-byte frame in 10-40 through, 12 none, measured
+// 2026-12-27; a 22 pF slowed edge, 300 ns; with 2.2 k pull-ups the bounce
+// is rarer, +0.7 % extra edges) and shorter than SCL high minus the latency:
 // COMPARE <= 30 at 400 kHz, <= 235 at 100 kHz (count2 is 8 bits: 255 is
 // the hard limit).  The START / STOP qualification adds the same kind of
 // bound: SCL must still be high COMPARE + 3 clocks after SDA moved, and
 // I2C guarantees that for tHD;STA (600 ns = 36 clocks at 400 kHz, 4 us
 // at 100 kHz) and tSU;STO before it (same figures), so COMPARE <= 30
-// covers it.  Recommended: COMPARE = 12 (200 ns) at both speeds; 30
-// (500 ns) is the most 400 kHz allows and a comfortable value at
-// 100 kHz.  The cocotb test uses 20 with glitches of up to 15 clocks.
+// covers it.  Recommended: COMPARE = 8 (133 ns): with 2.2 k pull-ups it
+// passed every check of the RP2350 master at 10, 100 and 400 kHz on the
+// test board (2026-12-28).  12 (200 ns) passes 10 and 100 kHz but at
+// 400 kHz NAKs the first data byte of every write while the address and
+// the reads work (the Saleae shows a clean bus; 10 passed one run of two;
+// the cause is not found: the simulation with the master's measured
+// timing passes at 12, see test_i2c_slave_deb400).  30 (500 ns) is a
+// comfortable value at 100 kHz.  The cocotb bounce test uses 20 with
+// glitches of up to 12 clocks.
 //
 // Host side (shard 0, unfractured: it owns both FIFOs):
 //   - CONST K3 = the 7-bit address (K3[6:0]; the compare is done after the

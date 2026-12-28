@@ -1174,7 +1174,7 @@ shifted; the ACK phases wait for SCL to hold a level that long; a START or
 STOP is confirmed by SDA still moved and SCL still high COMPARE clocks
 later.  Host set-up: CFG2 0xF5ED0, CFG3 = sampler on input 2 rising with
 flag2 inverting, no shift / count, PRELOAD 7, K3 = address, K1 0xFF,
-COMPARE = the qualifying time (12 clocks recommended; 30 is the most
+COMPARE = the qualifying time (12 clocks recommended at the time, 8 since 2026-12-28, below; 30 is the most
 400 kHz allows).  The I2cMaster model gained a bounce (`glitch=12`,
 `seed=20261227`): after every SCL and SDA transition the chip sees the old
 level again for 1..12 clocks starting 1..3 clocks after the edge, which
@@ -1220,7 +1220,7 @@ on the same board: the qualified edges remove the bounce failures.
 With QUAL_CLOCKS = 6 (100 ns): 4 of 40 pairs bad at 10 kHz, 1 of 40 at
 100 kHz, 400 kHz as before.  So the bounces last between 100 and 200 ns
 (longer than the 50 ns estimate in the chroma header's first draft) and
-12 clocks is the right default.
+12 clocks looked like the right default (400 kHz changed that: next section).
 
 The two remaining failures are not bounce:
 
@@ -1244,6 +1244,52 @@ The two remaining failures are not bounce:
   before the chip's threshold is crossed.  Next step on the user's side:
   2.2 k pull-ups (a second 4.7 k across J_I2C pins 2-4 and 2-3 gives
   2.35 k), then this test again.  Open.
+
+### 2026-12-28, early: 2.2 k pull-ups, the Saleae, and what 400 kHz was
+
+The user fitted the second 4.7 k (2.35 k to VPU).  First run: scan empty,
+ENODEV, the chip stuck in ACK3 holding SDA: the wires had been swapped
+when the master was re-plugged (the SCL edge counter saw the master's SDA
+pulses).  Swapped back, the SCL read-back bounce fell from +2 % to +0.7 %
+extra edges, and the 27-state chroma at COMPARE 12 passed everything at
+10 and 100 kHz and 40 of 40 pairs at 400 kHz once, failing only the
+repeated-START read at 400 kHz; two further 400 kHz-only runs then stuck
+in ACK3 after about 11 pairs, and COMPARE 6 and 8 gave 1-2 "bad" pairs
+per run that the firmware saw as a write split in two (write 5, write 3,
+all bytes intact and ACKed).
+
+The Saleae (channel 0 SDA, 1 SCL, 100 MS/s) on a split frame: one START,
+address, eight bytes, every one ACKed, one STOP, the byte boundary at the
+split identical to its neighbours, zero pulses shorter than 150 ns on SCL
+in the whole capture.  The split was the firmware: the RP2350 starts the
+next write 400 us after a read (measured over 39 pairs: 399-455 us) and
+the "read done" UART line takes about 700 us (19 us per character), so
+the read-end interrupt was often serviced after the next write had begun
+and `fifo_a_count` returned the bytes received so far.  `make QUIET=1`
+(no printing while the master is active, a summary after 200 ms of
+silence) removed every split: COMPARE 8 quiet, 400 kHz only, 0 errors
+twice; then at 10, 100 and 400 kHz 0 errors (123 writes, all 8 long,
+repeated-START read included).  The 13-state chroma quiet still fails at
+every speed (bounce, 7-11 short writes per leg), so the printing was not
+the earlier story.
+
+COMPARE 12 quiet at 400 kHz, however, fails from the first write: the
+Saleae shows the address ACKed and the first data byte NAKed in every
+write, the reads fine; the master's clock there is 1.13 us high, 1.63 us
+low, SDA hold 300 ns (the pico-sdk's 3/5 split).  COMPARE 10: one run of
+two.  COMPARE 12 at 100 kHz quiet: 0 errors.  So the usable range at
+400 kHz on this board ends between 133 and 200 ns and the cause is not
+found: `test_i2c_slave_deb400` (the I2cMaster model with the measured
+asymmetric clock, the 300 ns hold and a 10-clock read-back lag, rise and
+fall separately) passes at 12 and at 8, with rise lags up to 600 ns;
+with the bounce model on (glitch 12) it fails at every COMPARE <= 12 and
+every speed, which only says bounces of 200 ns need a longer time than
+200 ns.  The PRISM trace on the board is the instrument left.  Decision:
+COMPARE = 8 is the documented default (chroma header, main.c, chromas.md),
+12 noted as 10 / 100 kHz only.  The rebuilt images, all speeds in one run:
+`i2c_slave_debq.hex` 0 errors (123 writes, all 8 long, 129 reads), the
+printing `i2c_slave_deb.hex` 0 errors at 10 and 100 kHz and at 400 kHz
+one split pair plus the repeated-START read (the printing, as above).
 
 ## SPI slave (chroma_spislave) against the demo board's RP2350
 

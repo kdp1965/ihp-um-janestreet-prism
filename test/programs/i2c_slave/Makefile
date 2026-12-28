@@ -5,27 +5,44 @@
 # ADDR = the slave's 7-bit address (0x42).
 #
 # DEB=1 builds i2c_slave_deb.hex with the 27-state chroma_i2c_slave_deb, which
-# qualifies every SCL edge for QUAL_CLOCKS (main.c, default 12 = 200 ns at
+# qualifies every SCL edge for QUAL_CLOCKS (main.c, default 8 = 133 ns at
 # 60 MHz) before using it, against the test board's read-back bounce
-# (2026-12-27: +2 % extra rising edges on SCL, +15 % on SDA); the default
-# build is the 13-state chroma that acts on every edge.  Both answer at ADDR
-# with the same echo protocol, so tools/i2c_master_rp2350.py drives either.
+# (2026-12-27: +2 % extra rising edges on SCL, +15 % on SDA with the 4.7 k
+# pull-ups, +0.7 % on SCL with 2.2 k); the default build is the 13-state
+# chroma that acts on every edge.  Both answer at ADDR with the same echo
+# protocol, so tools/i2c_master_rp2350.py drives either.  At 400 kHz use
+# QUIET=1 (below).  8 is the value that passes 10 / 100 / 400 kHz on the
+# board; 12 (200 ns) passes 10 / 100 kHz but NAKs the first data byte of
+# every write at 400 kHz (2026-12-28, cause open), 10 is marginal there.
 #   make DEB=1                      -> ../../i2c_slave_deb.hex
-#   make DEB=1 DEFS=-DQUAL_CLOCKS=30 -> the longest qualifying time 400 kHz allows
+#   make DEB=1 QUAL=30               -> ../../i2c_slave_deb30.hex, the longest qualifying
+#                                       time 400 kHz allows (QUAL=n sets QUAL_CLOCKS)
+#   make DEB=1 QUIET=1               -> ../../i2c_slave_debq.hex: no printing while the master
+#                                       is active (a line costs ~1 ms: at 400 kHz the master's
+#                                       next write starts sooner than that after a read, and the
+#                                       read-end interrupt serviced late pops a write in progress)
 #
 # Modeled on tinyQV-sdk/example-sim-project: links start.o + tinyQV-sim.a
 # against memmap_sim (32KB flash at 0, 8KB PSRAM A/B).
 
 
 DEB             ?= 0
+QUAL            ?=
+QUIET           ?= 0
 ifeq ($(DEB),1)
-PROJECT_NAME    ?= i2c_slave_deb
+PROJECT_NAME    ?= i2c_slave_deb$(QUAL)
 CHROMA_SRCS      = chroma_i2c_slave_deb.c
-DEFS            += -DI2C_DEB
+override DEFS   += -DI2C_DEB
+ifneq ($(QUAL),)
+override DEFS   += -DQUAL_CLOCKS=$(QUAL)
+endif
 else
 PROJECT_NAME    ?= i2c_slave
 CHROMA_SRCS      = chroma_i2c_slave.c
-DEFS            ?=
+endif
+ifeq ($(QUIET),1)
+override DEFS   += -DQUIET
+PROJECT_NAME    := $(PROJECT_NAME)q
 endif
 ADDR            ?= 0x42
 OUT_DIR         ?= ../..
