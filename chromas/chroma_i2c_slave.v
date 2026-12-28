@@ -29,7 +29,8 @@
 //     edge: PRISM_CFG3_SMP_EN | SRC(2) | RISE | SHIFT | CNT2 | INV
 //   - FIFO A (own, RX) receives the bytes the master writes; FIFO B
 //     (shard 1's, TX mode) holds the bytes the master reads
-//   - the host interrupt fires at a STOP and when the master NAKs a read
+//   - the host interrupt fires at a STOP, at a repeated START (2026-12-27:
+//     both end a write) and when the master NAKs a read
 //     byte (end of a read)
 //
 // Not handled: clock stretching (never needed: the FSM keeps up), a
@@ -309,7 +310,9 @@ module chroma_i2c_slave
             end
             else
             begin
-               comm_load    = 1'b1;                // repeated START
+               host_irq     = 1'b1;                // repeated START ends the write too (2026-12-27):
+                                                   // the host pops FIFO A and refills FIFO B for the read
+               comm_load    = 1'b1;                // then as a START
                count2_inc   = 1'b1;
                count2_dec   = 1'b1;   // inc + dec = clear count2
                latch_flag   = 1'b1;

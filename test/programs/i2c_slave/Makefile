@@ -4,13 +4,29 @@
 # loaded on the board with fpga/arty_a7/board_test.py <hex> console <secs>.
 # ADDR = the slave's 7-bit address (0x42).
 #
+# DEB=1 builds i2c_slave_deb.hex with the 27-state chroma_i2c_slave_deb, which
+# qualifies every SCL edge for QUAL_CLOCKS (main.c, default 12 = 200 ns at
+# 60 MHz) before using it, against the test board's read-back bounce
+# (2026-12-27: +2 % extra rising edges on SCL, +15 % on SDA); the default
+# build is the 13-state chroma that acts on every edge.  Both answer at ADDR
+# with the same echo protocol, so tools/i2c_master_rp2350.py drives either.
+#   make DEB=1                      -> ../../i2c_slave_deb.hex
+#   make DEB=1 DEFS=-DQUAL_CLOCKS=30 -> the longest qualifying time 400 kHz allows
+#
 # Modeled on tinyQV-sdk/example-sim-project: links start.o + tinyQV-sim.a
 # against memmap_sim (32KB flash at 0, 8KB PSRAM A/B).
 
 
+DEB             ?= 0
+ifeq ($(DEB),1)
+PROJECT_NAME    ?= i2c_slave_deb
+CHROMA_SRCS      = chroma_i2c_slave_deb.c
+DEFS            += -DI2C_DEB
+else
 PROJECT_NAME    ?= i2c_slave
 CHROMA_SRCS      = chroma_i2c_slave.c
-DEFS             =
+DEFS            ?=
+endif
 ADDR            ?= 0x42
 OUT_DIR         ?= ../..
 RISCV_TOOLCHAIN ?= /opt/tinyQV

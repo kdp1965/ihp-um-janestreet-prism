@@ -20,7 +20,7 @@ NO_SRAM = os.environ.get("PRISM_SRAM_FIFO", "2") == "0"
 from user_peripherals.prism.prism_tests import (
     RegisterTest, StewIntegrityTest, EncoderTest, Ws2812Test, Gpio24Test,
     SpiSlaveTest, UartTxTest, FifoLoopTest, SramFifoTest, EdgeTest, UsbDeviceTest, EthernetTxTest, EthernetRxTest, EthernetLoopTest, FracturedTest,
-    TraceTest, Timer2Test, ConstTableTest, I2cMasterTest, SamplerTest, I2cSlaveTest, PioTest, SpiMasterTest,
+    TraceTest, Timer2Test, ConstTableTest, I2cMasterTest, SamplerTest, I2cSlaveTest, I2cSlaveDebTest, I2cSlaveGlitchTeethTest, PioTest, SpiMasterTest,
     OneWireTest, Fifo32Test, CounterTest, Count3Test, CanRxTest, CanTxTest, CanLoopTest, UartRxTest, UartLoopTest, JtagMasterTest, SpwTxTest, SpwTxFracturedTest, SpwRxTest, SpwLinkTest, SwdHostTest, Ps2HostTest, VgaPinsTest, VgaTest,
     HdlcRxTest, HdlcTxTest, HdlcLoopTest, UsbFsDeviceTest, UsbFs48Test, UsbFsHostResetTest, UsbFsHostTest, UsbFsHost4Test, UsbLsHostTest, CntPathsTest, Ps2HostDebTest, PrbsTest, SdAdcTest, SdDacTest, usb_fs_phase_class)
 
@@ -150,6 +150,17 @@ async def test_sampler(dut):
 @cocotb.test()
 async def test_i2c_slave(dut):
     await run(dut, I2cSlaveTest)
+
+# ---- the I2C slave with qualified SCL edges (2026-12-27) on bouncing lines; the
+# 13-state chroma under the same bounce is the teeth: it must fail (extra bits
+# shifted in), so a pass there would mean the glitch model stopped biting
+@cocotb.test()
+async def test_i2c_slave_deb(dut):
+    await run(dut, I2cSlaveDebTest)
+
+@cocotb.test(expect_fail=True)
+async def test_i2c_slave_glitch_teeth(dut):
+    await run(dut, I2cSlaveGlitchTeethTest)
 
 @cocotb.test()
 async def test_pio(dut):

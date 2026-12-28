@@ -1,6 +1,8 @@
 # External device models for the chroma tests.  Each one is started by the
 # test that needs it (PrismTest.start) and stopped when the test ends.
 
+import random
+
 import cocotb
 from cocotb.triggers import RisingEdge
 
@@ -303,25 +305,63 @@ class I2cMaster(Model):
         SDA on ui_in[0] as open-drain lines, resolving the slave's SDA
         pull-low on uo_out[2] every clock.  send_start() / write_byte() /
         read_byte() / send_stop() are awaited by the test; `half` is the SCL
-        half period in clocks and `hold` the SDA hold after SCL falls. '''
+        half period in clocks and `hold` the SDA hold after SCL falls.
 
-    def __init__(self, dut, half=16, hold=3, scl_in=1, sda_in=0):
+        `glitch` (clocks, 0 = none) models the test board's read-back bounce
+        measured on 2026-12-27 (about 2 % extra rising edges on SCL, 15 % on
+        SDA, from a slow ramp crossing the FPGA input threshold more than
+        once): after EVERY transition of a line, as the chip sees it, the
+        line returns to its old level once more for 1..glitch clocks,
+        starting 1..3 clocks after the transition (a 60 MHz clock is
+        16.7 ns, so glitch = 12 is a bounce of up to 200 ns ending up to
+        250 ns after the edge).  Both lines bounce, SDA also at START and
+        STOP.  The master itself keeps seeing the clean bus (`sda`): the
+        bounce exists only on the chip's ui_in pins, which is where the
+        board puts it.  Every bounce is drawn from a random.Random(`seed`),
+        so a run is reproducible; `bounces` counts them per line. '''
+
+    def __init__(self, dut, half=16, hold=3, scl_in=1, sda_in=0, glitch=0, seed=20261227):
         super().__init__(dut)
         self.half, self.hold = half, hold
         self.scl_in, self.sda_in = scl_in, sda_in   # ui_in pins carrying the line levels
         self.scl_low = False                     # the master pulling SCL low
         self.sda_low = False                     # the master pulling SDA low
         self.sda = 1                             # the resolved SDA level
+        self.glitch = glitch                     # longest bounce in clocks (0 = clean lines)
+        self.rng = random.Random(seed)
+        self.bounces = {'scl': 0, 'sda': 0}
+        self._prev = {'scl': 1, 'sda': 1}        # the level last driven to the chip (nominal)
+        self._fx = {'scl': [0, 0], 'sda': [0, 0]} # [clocks until the bounce starts, clocks it lasts]
         dut.ui_in[sda_in].value = 1
         dut.ui_in[scl_in].value = 1
+
+    def _bounced(self, line, level):
+        ''' The level the chip sees on `line` this clock: `level` (the bus), or
+            its complement while a scheduled bounce runs.  A transition of the
+            nominal level schedules the next bounce. '''
+        if not self.glitch:
+            return level
+        fx = self._fx[line]
+        if level != self._prev[line]:
+            self._prev[line] = level
+            fx[0] = self.rng.randint(1, 3)            # the ramp reaches the threshold again this much later
+            fx[1] = self.rng.randint(1, self.glitch)  # and stays on the wrong side this long
+            self.bounces[line] += 1
+        if fx[0] > 0:
+            fx[0] -= 1
+            return level
+        if fx[1] > 0:
+            fx[1] -= 1
+            return level ^ 1
+        return level
 
     async def run(self):
         while True:
             await RisingEdge(self.dut.clk)
             uo = int(self.dut.uo_out.value)
             self.sda = 0 if (self.sda_low or (uo >> 2) & 1) else 1
-            self.dut.ui_in[self.sda_in].value = self.sda
-            self.dut.ui_in[self.scl_in].value = 0 if self.scl_low else 1
+            self.dut.ui_in[self.sda_in].value = self._bounced('sda', self.sda)
+            self.dut.ui_in[self.scl_in].value = self._bounced('scl', 0 if self.scl_low else 1)
 
     async def send_start(self):
         ''' START, or a repeated START when SCL is currently low '''

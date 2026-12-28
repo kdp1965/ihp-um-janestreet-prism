@@ -12,10 +12,11 @@
  * 3.3 V master.
  *
  * Protocol (an echo with a twist, so a loopback in the wiring cannot pass
- * for the chip): bytes the master WRITES land in FIFO A; at the STOP the
- * chroma interrupts, this program pops them, prints them and refills FIFO B
- * (shard 1's, TX mode, 16 bytes) with each byte + 1, so the master's next
- * READ returns the transform.  FIFO B starts out holding 0x10 .. 0x1F.  A
+ * for the chip): bytes the master WRITES land in FIFO A; at the STOP, or at
+ * a repeated START (since 2026-12-27: a register read is "write the address,
+ * repeated START, read"), the chroma interrupts, this program pops them,
+ * prints them and refills FIFO B (shard 1's, TX mode, 16 bytes) with each
+ * byte + 1, so the master's next READ returns the transform.  FIFO B starts out holding 0x10 .. 0x1F.  A
  * read past what FIFO B holds returns 0xFF (K1).  Another address is NAKed.
  *
  * Host set-up (the chroma's header): K3 = the address, K1 = 0xFF, K0 = 0,
@@ -28,6 +29,18 @@
  *   mpremote connect /dev/cu.usbmodemXXXX run tools/i2c_master_rp2350.py
  * Chip side, from fpga/arty_a7:
  *   /usr/local/bin/python3.11 board_test.py ../../test/i2c_slave.hex console 60 /dev/cu.usbserial-210319A288761
+ *
+ * DEB build (make DEB=1 -> test/i2c_slave_deb.hex): the 27-state
+ * chroma_i2c_slave_deb instead.  On the test board the SCL / SDA read-back
+ * bounces (2026-12-27: +2 % extra rising edges on SCL, +15 % on SDA, a 22 pF
+ * on SCL made it +12 %), and the 13-state chroma shifts a bit on every edge
+ * it sees, so 8-byte transfers failed.  The deb chroma waits QUAL_CLOCKS
+ * after every SCL edge and uses it only if SCL still holds the new level,
+ * and waits for the ACK-phase levels to hold that long too.  QUAL_CLOCKS
+ * (default 12 = 200 ns at 60 MHz; the chroma header gives the bounds: at
+ * most 30 at 400 kHz, 235 at 100 kHz) goes into COMPARE; PRELOAD = 7 counts
+ * the address bits.  The banner says "DEB" and the value.  Same address,
+ * same echo protocol, same master script.
  */
 
 #include <stdint.h>
@@ -36,9 +49,25 @@
 #include <gpio.h>
 #include "tqv_prism.h"
 
+#ifdef I2C_DEB
+/* the qualified-edge 27-state chroma: every SCL edge is confirmed QUAL_CLOCKS later */
+extern const uint32_t chroma_i2c_slave_deb[];
+extern const uint32_t chroma_i2c_slave_deb_ctrlReg;
+extern const uint32_t chroma_i2c_slave_deb_pinmuxReg;
+#define CHROMA                  chroma_i2c_slave_deb
+#define CHROMA_CTRL             chroma_i2c_slave_deb_ctrlReg
+#define CHROMA_PINMUX           chroma_i2c_slave_deb_pinmuxReg
+#ifndef QUAL_CLOCKS
+#define QUAL_CLOCKS             12u                                    /* 200 ns at 60 MHz: longer than the bounce, well inside SCL high (>= 600 ns at 400 kHz) */
+#endif
+#else
 extern const uint32_t chroma_i2c_slave[];
 extern const uint32_t chroma_i2c_slave_ctrlReg;
 extern const uint32_t chroma_i2c_slave_pinmuxReg;
+#define CHROMA                  chroma_i2c_slave
+#define CHROMA_CTRL             chroma_i2c_slave_ctrlReg
+#define CHROMA_PINMUX           chroma_i2c_slave_pinmuxReg
+#endif
 
 #ifndef CLK_MHZ
 #define CLK_MHZ                 60
@@ -63,6 +92,7 @@ extern const uint32_t chroma_i2c_slave_pinmuxReg;
 #define CFG3_SMP_SHIFT          (1u << 24)
 #define CFG3_SMP_CNT2           (1u << 25)
 #define CFG3_SMP_INV            (1u << 28)                             /* flag2 swaps the edge */
+#define PRISM_REG_PRELOAD0      (PRISM_SHARD_BASE(0) + PRISM_SH_PRELOAD)
 
 #define FIFO_DEPTH              16
 
@@ -96,17 +126,25 @@ static uint32_t slave_setup(void)
     uint32_t errors;
 
     prism_write(PRISM_REG_CTRL, 0);
-    errors = prism_load_chroma(chroma_i2c_slave, PRISM_STATES);
+    errors = prism_load_chroma(CHROMA, PRISM_STATES);
     prism_write(PRISM_REG_FRAC_CFG, 0);
     prism_write(PRISM_REG_OUT_MASK0, 0x1FFFFF);
     prism_write(PRISM_REG_COND_MASK0, 0x3);
-    prism_write(PRISM_REG_PINMUX, chroma_i2c_slave_pinmuxReg);
-    prism_write(PRISM_REG_CFG0, chroma_i2c_slave_ctrlReg);
+    prism_write(PRISM_REG_PINMUX, CHROMA_PINMUX);
+    prism_write(PRISM_REG_CFG0, CHROMA_CTRL);
     prism_write(SH1(PRISM_SH_CFG0), PRISM_CFG_FIFO_DIR_TX);                /* FIFO B: the bytes to be read */
+#ifdef I2C_DEB
+    prism_write(PRISM_REG_CFG2, (13u << 4) | (14u << 8) | (5u << 12) | (15u << 16));   /* slots 1-3 as below, slot 4 (input 28) = sampler edge pending */
+    prism_write(PRISM_REG_CONST, ((uint32_t)ADDR << 24) | 0xFF00);        /* K3 = address, K1 = 0xFF, K0 = 0 */
+    prism_write_byte(PRISM_REG_COMPARE, QUAL_CLOCKS);                     /* the qualifying time */
+    prism_write(PRISM_REG_PRELOAD0, 7);                                   /* count1: the address bits per START */
+    prism_write(PRISM_REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(2) | CFG3_SMP_RISE | CFG3_SMP_INV);   /* edges only: the FSM shifts */
+#else
     prism_write(PRISM_REG_CFG2, (13u << 4) | (14u << 8) | (5u << 12));     /* slots 1-3: comm == K3, flag2, comm[0] */
     prism_write(PRISM_REG_CONST, ((uint32_t)ADDR << 24) | 0xFF00);        /* K3 = address, K1 = 0xFF, K0 = 0 */
     prism_write_byte(PRISM_REG_COMPARE, 7);
     prism_write(PRISM_REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(2) | CFG3_SMP_RISE | CFG3_SMP_SHIFT | CFG3_SMP_CNT2 | CFG3_SMP_INV);
+#endif
     prism_write(PRISM_REG_FIFO_STATUS, 0);                                /* flush A */
     prism_write(SH1(PRISM_SH_FIFO_STATUS), 0);                            /* flush B */
     prism_write_byte(PRISM_REG_HOST, 0);
@@ -154,7 +192,11 @@ int main(void)
 {
     uint8_t rx[FIFO_DEPTH], tx[FIFO_DEPTH];
 
-    cputs("\r\nI2C SLAVE START clk "); put_dec(CLK_MHZ); cputs(" MHz, address 0x"); put_hex(ADDR, 2); cputs("\r\n");
+    cputs("\r\nI2C SLAVE START clk "); put_dec(CLK_MHZ); cputs(" MHz, address 0x"); put_hex(ADDR, 2);
+#ifdef I2C_DEB
+    cputs(", DEB: SCL edges qualified for "); put_dec(QUAL_CLOCKS); cputs(" clocks");
+#endif
+    cputs("\r\n");
     uint32_t errors = slave_setup();
     cputs(errors ? "  FAIL" : "  PASS"); cputs(" chroma loaded\r\n");
     for (uint32_t t0 = read_cycle(); elapsed(t0) < MS_CYCLES; ) ;

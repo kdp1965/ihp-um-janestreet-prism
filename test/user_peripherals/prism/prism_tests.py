@@ -22,6 +22,7 @@ from user_peripherals.prism.chroma_edge import *
 from user_peripherals.prism.chroma_const_tab import *
 from user_peripherals.prism.chroma_i2c_master import *
 from user_peripherals.prism.chroma_i2c_slave import *
+from user_peripherals.prism.chroma_i2c_slave_deb import *
 from user_peripherals.prism.chroma_pio import *
 from user_peripherals.prism.chroma_spi_master import *
 from user_peripherals.prism.chroma_onewire import *
@@ -687,21 +688,35 @@ class I2cSlaveTest(PrismTest):
         acts at byte boundaries (13 states).  An I2cMaster model drives the
         bus: writes into FIFO A, reads from FIFO B (0xFF when empty), a NAK
         for another address, a register write with a repeated-START read,
-        the interrupt at STOP / end of read, and a fast clock. '''
+        the interrupt at STOP / end of read, and a fast clock.  The
+        transaction sequence (`exercise`) is shared with the qualified-edge
+        chroma's test (I2cSlaveDebTest) and the teeth test
+        (I2cSlaveGlitchTeethTest). '''
     name = "i2c_slave Chroma (edge-clocked sampler)"
+    ADDR = 0x51
 
-    async def run(self):
-        tqv, bench, dut = self.tqv, self.bench, self.dut
-        ADDR = 0x51
-        await tqv.write_byte_reg(REG_HOST, 0x00)
-        master = self.start(I2cMaster(dut, half=16, scl_in=2))
+    async def setup_sampler(self):
+        ''' The 13-state chroma: the sampler shifts and counts on every SCL edge '''
+        tqv, bench = self.tqv, self.bench
         await bench.load_chroma(chroma_i2c_slave, chroma_i2c_slave_ctrlReg, chroma_i2c_slave_pinmuxReg)
         await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)      # FIFO B: the bytes to be read
         await tqv.write_word_reg(REG_CFG2, (13 << 4) | (14 << 8) | (5 << 12))   # match, flag2, comm[0]
-        await tqv.write_word_reg(REG_CONST, (ADDR << 24) | 0xFF00)          # K3 = address, K1 = 0xFF, K0 = 0
+        await tqv.write_word_reg(REG_CONST, (self.ADDR << 24) | 0xFF00)     # K3 = address, K1 = 0xFF, K0 = 0
         await tqv.write_byte_reg(REG_COMPARE, 7)
         await tqv.write_word_reg(REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(2) | CFG3_SMP_RISE |       # SCL on ui_in[2]
                                  CFG3_SMP_SHIFT | CFG3_SMP_CNT2 | CFG3_SMP_INV)
+
+    async def run(self):
+        await self.tqv.write_byte_reg(REG_HOST, 0x00)
+        master = self.start(I2cMaster(self.dut, half=16, scl_in=2))
+        await self.setup_sampler()
+        await self.exercise(master, fast_half=8)
+
+    async def exercise(self, master, fast_half):
+        ''' The transactions every I2C slave chroma must get right; `master`
+            is already running and the chroma loaded and configured '''
+        tqv, bench, dut = self.tqv, self.bench, self.dut
+        ADDR = self.ADDR
         await self.clocks(20)
 
         async def fifo_a():
@@ -711,7 +726,7 @@ class I2cSlaveTest(PrismTest):
             return got
 
         async def settle():
-            await self.clocks(30)
+            await self.clocks(60)
             assert await bench.curr_state() == 0, await bench.curr_state()
 
         self.log("write 3 bytes")
@@ -770,8 +785,28 @@ class I2cSlaveTest(PrismTest):
         assert await fifo_a() == [0x42]
         await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
 
-        self.log("fast clock: 8-clock half period")
-        master.half = 8
+        self.log("8-byte write then 8-byte read (the board's failing case)")
+        wr = [0x01, 0x0E, 0x1B, 0x28, 0x35, 0x42, 0x4F, 0x5C]
+        for b in wr:
+            await tqv.write_byte_reg(REG_FIFO + SHARD1, (b + 1) & 0xFF)
+        await master.send_start()
+        assert await master.write_byte(ADDR << 1)
+        for b in wr:
+            assert await master.write_byte(b)
+        await master.send_stop()
+        await settle()
+        assert await fifo_a() == wr
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        await master.send_start()
+        assert await master.write_byte((ADDR << 1) | 1)
+        got = [await master.read_byte(i < 7) for i in range(8)]
+        await master.send_stop()
+        await settle()
+        assert got == [(b + 1) & 0xFF for b in wr], [hex(v) for v in got]
+        await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+
+        self.log(f"fast clock: {fast_half}-clock half period")
+        master.half = fast_half
         for b in (0xC3,):
             await tqv.write_byte_reg(REG_FIFO + SHARD1, b)
         await master.send_start()
@@ -785,13 +820,65 @@ class I2cSlaveTest(PrismTest):
         await settle()
         assert got == [0xC3] and await fifo_a() == [0x77, 0x88], [hex(v) for v in got]
         await tqv.write_byte_reg(REG_INT_CLR0, 0x80)
+        if master.glitch:
+            self.log(f"bounces injected: {master.bounces['scl']} on SCL, {master.bounces['sda']} on SDA")
 
         await bench.disable()
-        for reg, v in ((REG_CFG3, 0), (REG_CONST, 0), (REG_CFG2, 0), (REG_CFG0 + SHARD1, 0), (REG_FIFO_ST, 0), (REG_FIFO_ST + SHARD1, 0)):
+        for reg, v in ((REG_CFG3, 0), (REG_CONST, 0), (REG_CFG2, 0), (REG_CFG0 + SHARD1, 0), (REG_FIFO_ST, 0), (REG_FIFO_ST + SHARD1, 0), (REG_PRELOAD, 0)):
             await tqv.write_word_reg(reg, v)
         await tqv.write_byte_reg(REG_COMPARE, 0)
         dut.ui_in[0].value = 0
         dut.ui_in[1].value = 0
+        dut.ui_in[2].value = 0
+
+
+class I2cSlaveDebTest(I2cSlaveTest):
+    ''' The qualified-edge I2C slave (chroma_i2c_slave_deb, 27 states) on a
+        bus whose lines bounce the way the test board's read-back does
+        (I2cMaster glitch=12, seed 20261227: after every SCL and SDA
+        transition the chip sees the old level again for 1..12 clocks,
+        starting 1..3 clocks after the edge, i.e. a bounce of up to 200 ns
+        ending up to 250 ns after the edge).  COMPARE = 20 (333 ns) is the
+        qualifying time, longer than any bounce; the SCL half period is 48
+        clocks (800 ns, a 625 kHz bus) and 36 in the fast section, both
+        longer than COMPARE plus the FSM's 3 clocks of latency.  The same
+        transactions as I2cSlaveTest must come out right: with the 13-state
+        chroma under the same bounce they do not (I2cSlaveGlitchTeethTest). '''
+    name = "i2c_slave_deb Chroma (qualified SCL edges, bouncing lines)"
+    QUALIFY = 20
+
+    async def setup_deb(self):
+        ''' The 27-state chroma: the sampler only reports edges (slot 4 =
+            pending), COMPARE is the qualifying time, PRELOAD the 7 address bits '''
+        tqv, bench = self.tqv, self.bench
+        await bench.load_chroma(chroma_i2c_slave_deb, chroma_i2c_slave_deb_ctrlReg, chroma_i2c_slave_deb_pinmuxReg)
+        await tqv.write_word_reg(REG_CFG0 + SHARD1, CFG_FIFO_DIR_TX)      # FIFO B: the bytes to be read
+        await tqv.write_word_reg(REG_CFG2, (13 << 4) | (14 << 8) | (5 << 12) | (15 << 16))   # match, flag2, comm[0], edge pending on input 28
+        await tqv.write_word_reg(REG_CONST, (self.ADDR << 24) | 0xFF00)     # K3 = address, K1 = 0xFF, K0 = 0
+        await tqv.write_byte_reg(REG_COMPARE, self.QUALIFY)                # the qualifying time in clocks
+        await tqv.write_word_reg(REG_PRELOAD, 7)                            # count1: the address bits per START
+        await tqv.write_word_reg(REG_CFG3, CFG3_SMP_EN | CFG3_SMP_SRC(2) | CFG3_SMP_RISE | CFG3_SMP_INV)   # edges only: no shift, no count
+
+    async def run(self):
+        await self.tqv.write_byte_reg(REG_HOST, 0x00)
+        master = self.start(I2cMaster(self.dut, half=48, scl_in=2, glitch=12))
+        await self.setup_deb()
+        await self.exercise(master, fast_half=36)
+
+
+class I2cSlaveGlitchTeethTest(I2cSlaveTest):
+    ''' The teeth of I2cSlaveDebTest: the 13-state chroma (every sampler
+        edge shifts a bit) on the same bouncing bus, same seed, same clock.
+        It is expected to FAIL (registered with expect_fail in test.py): on
+        2026-12-27 it failed in the first transaction, the 3-byte write
+        arriving with extra bits, which is what the test board showed. '''
+    name = "i2c_slave Chroma on bouncing lines (expected to fail)"
+
+    async def run(self):
+        await self.tqv.write_byte_reg(REG_HOST, 0x00)
+        master = self.start(I2cMaster(self.dut, half=48, scl_in=2, glitch=12))
+        await self.setup_sampler()
+        await self.exercise(master, fast_half=36)
 
 
 # =============================================================================
