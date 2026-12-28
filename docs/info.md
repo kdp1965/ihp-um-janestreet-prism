@@ -946,7 +946,7 @@ the far end:
 | spi_master | SPI master, single or quad lane (test board: a W25Q128 flash read, erased and programmed on one lane and four, 03h / 0Bh / 6Bh / EBh / 02h / 32h, SCLK 15 MHz on the FPGA board; NuttX mounts a SmartFS on it) |
 | uart_tx | 8N1 transmitter from the TX FIFO, CRC-8 on request (with uart_rx on the test board: echo through a USB-serial adapter, 115200 to 3 Mbaud, no errors) |
 | i2c_master | I2C controller through external open-drain buffers (test board: an SSD1306 OLED driven and read) |
-| i2c_slave | I2C target on the edge-clocked sampler |
+| i2c_slave, i2c_slave_deb | I2C target on the edge-clocked sampler (13 states); the 27-state i2c_slave_deb lets the sampler only report SCL edges and qualifies each one in a state (still at the new level COMPARE clocks later) before shifting, waits for the ACK-phase levels to hold that long and confirms a START or STOP by SDA and SCL both still at their new levels, against the test board's read-back bounce measured on 2026-12-27 (+2 % extra SCL edges, +15 % SDA) |
 | onewire | 1-Wire master |
 | ws2812 | WS2812 LED transmitter |
 | encoder | quadrature encoder decode |

@@ -68,7 +68,8 @@ white-box at gate level) with the artifact and command behind it.
 | [spislave](#spislave) | SPI slave, CRC-8 | one shard | `test_spislave` | echo to an RP2350 master: 0 errors at 100 kHz to 4 MHz |
 | [spi_master](#spi_master) | SPI master, single / quad | unfractured | `test_spi_master` | W25Q128 flash: reads 03h / 0Bh / 6Bh / EBh, erase, programs 02h / 32h, SCLK 7.5 and 15 MHz (the 30 MHz reads of 2026-12-24 were of erased flash: see the log); NuttX SmartFS on it |
 | [i2c_master](#i2c_master) | I2C controller | unfractured | `test_i2c_master` | SSD1306 OLED at 20 / 100 / 400 kHz: 271 frames, 0 failures, NAK of a wrong address seen (2026-12-24) |
-| [i2c_slave](#i2c_slave) | I2C target | unfractured | `test_i2c_slave` | RP2350 master at 10 / 100 / 400 kHz: address and single bytes right, multi-byte write-then-read fails with a bit shifted in (crosstalk on the sampler's clock suspected; capacitor and spike-filter experiments open, 2026-12-25) |
+| [i2c_slave](#i2c_slave) | I2C target | unfractured | `test_i2c_slave` | RP2350 master at 10 / 100 / 400 kHz: address and single bytes right, multi-byte write-then-read fails with a bit shifted in; traced to the board's read-back bounce (2 extra SCL edges per 100, 15 on SDA; a 22 pF filter made it 12 per 100), not to the chroma (2026-12-27) |
+| [i2c_slave_deb](#i2c_slave_deb) | I2C target, every SCL edge qualified | unfractured | `test_i2c_slave_deb` (and `test_i2c_slave_glitch_teeth`, the 13-state chroma on the same bouncing bus, expected to fail) | not yet run (2026-12-27) |
 | [onewire](#onewire) | 1-Wire master | unfractured | `test_onewire` | not yet run |
 | [ws2812](#ws2812) | WS2812 LED string | one shard | `test_ws2812`, `test_fractured` | a 7-LED NeoPixel Jewel animated, pulse widths checked on a logic analyser |
 | [encoder](#encoder) | Quadrature encoder | one shard | `test_encoder`, `test_fractured` | EC11 on the test board, count-exact over eight revolutions (2026-12-24) |
@@ -283,14 +284,69 @@ state machine only acts at byte boundaries.
 | Machine | unfractured, both FIFOs |
 | Pins | SDA pull-low `uo_out[2]`, SDA level `ui_in[0]`, SCL level `ui_in[2]` |
 | Datapath | the edge sampler clocked by SCL (rising edges for writes, falling for reads), comm, count2, a constant compared with comm for the address match |
-| Host | K3 = the 7-bit address. FIFO A receives what the master writes; FIFO B holds what the master reads (0xFF is sent when it is empty). Interrupt at STOP and at the end of a read. |
+| Host | K3 = the 7-bit address. FIFO A receives what the master writes; FIFO B holds what the master reads (0xFF is sent when it is empty). Interrupt at STOP, at a repeated START (both end a write; the repeated-START one added 2026-12-27 so the host can refill FIFO B before the read that follows, as a register read needs) and at the end of a read. |
 
 **Verification**
 
 - RTL, `test_i2c_slave`: an I2C master model drives the bus: writes, reads,
   a NAK for another address, a register write with a repeated-START read,
-  the interrupts, and a fast clock.
-- Gate level: passed.  FPGA: not yet run.
+  an 8-byte write then an 8-byte read, the interrupts, and a fast clock.
+- Gate level: passed.
+- FPGA, test board with the demo board's RP2350 as the master
+  (`test/programs/i2c_slave`, 2026-12-25 and 2026-12-27): the scan finds
+  the address, a wrong address NAKs, short writes echo at 10 / 100 /
+  400 kHz; 8-byte write-then-read pairs fail (114 errors in the last run)
+  with a byte arriving one bit shifted.  An edge-count chroma measured the
+  cause on the board's read-back path (10 k + clamp into the FPGA pin,
+  no hysteresis): about 2 extra SCL rising edges per 100 and 15 per 100 on
+  SDA, no crosstalk; a 22 pF filter on SCL made it 12 per 100 (a slower
+  ramp spends longer in the threshold band).  Each extra SCL edge shifts
+  an extra bit.  The chroma is correct for a clean bus; `i2c_slave_deb`
+  below is the one for this board.  Log: `docs/chroma_verification_log.md`,
+  "I2C slave".
+
+## i2c_slave_deb
+
+The I2C target again (27 states, the whole machine), with every SCL edge
+the sampler reports qualified before it is used, the pattern of
+`ps2_host_deb`: the sampler shifts and counts nothing, it only raises
+"edge pending"; a Q state waits COMPARE clocks on count2 and looks at SCL
+again (still at the new level: real, shift; back at the old one: a bounce,
+dropped).  The ACK phases and the master's ACK / NAK wait for SCL to HOLD
+a level for COMPARE clocks (a bounce restarts the count), and a START or
+STOP (SDA moving while SCL is high) is confirmed by SDA still at its new
+level and SCL still high COMPARE clocks later, because the master moves
+SDA right after SCL falls and a bouncing SCL makes that look like a STOP
+or START.  Written after the test board's read-back bounce (above) broke
+every 8-byte transfer of the 13-state chroma.
+
+| | |
+| --- | --- |
+| Source | `chromas/chroma_i2c_slave_deb.v` |
+| Machine | unfractured, both FIFOs |
+| Pins | as `i2c_slave`: SDA pull-low `uo_out[2]`, SDA level `ui_in[0]`, SCL level `ui_in[2]` |
+| Datapath | the edge sampler on SCL reporting edges only (no shift, no count; flag2 swaps rising / falling), comm shifted by the FSM, count1 counting the 7 address bits (PRELOAD = 7), count2 against COMPARE as the qualifying time, K3 compared with comm for the address |
+| Host | K3 = the 7-bit address, K1 = 0xFF (sent when FIFO B is empty), K0 = 0; CFG2 = 0xF5ED0 (slot 1 = comm == K3, 2 = flag2, 3 = comm[0], input 28 = edge pending); CFG3 = sampler on input 2, rising, flag2 inverts, no shift / count; PRELOAD = 7; COMPARE = the qualifying time: 12 clocks (200 ns) recommended, at most 30 at 400 kHz and 235 at 100 kHz (SCL high minus the 3-clock latency; count2 is 8 bits).  FIFO A receives, FIFO B is read; interrupt at STOP, at a repeated START and at the end of a read, as `i2c_slave`.  `test/programs/i2c_slave`: `make DEB=1` (`QUAL_CLOCKS`, default 12). |
+
+**Verification**
+
+- RTL, `test_i2c_slave_deb` (2026-12-27): every transaction of
+  `test_i2c_slave` (3-byte write, a NAK for another address, a 3-byte
+  read, a read with FIFO B empty, register write with repeated START and
+  read, an 8-byte write then an 8-byte read, the interrupts, a fast
+  clock) with the I2cMaster model bouncing both lines as the board does:
+  after every transition the chip sees the old level again for 1..12
+  clocks starting 1..3 clocks after the edge (758 bounces on SCL, 250 on
+  SDA in the run), COMPARE = 20, SCL half period 48 then 36 clocks.
+  Passes.  The first draft (SDA checked alone at a START, no SCL check at
+  a STOP) failed on another slave's data bit under a bouncing SCL, which
+  the trace showed as a qualified false START; the SCL check fixed it.
+- RTL, `test_i2c_slave_glitch_teeth` (`expect_fail`): the 13-state
+  `i2c_slave` on the same bouncing bus, same seed.  It fails in the first
+  transaction (the 3-byte write arrives with extra bits), as the board
+  did, so the bounce model bites.
+- Gate level: not yet run (the suite's next gate-level run picks it up).
+- FPGA (2026-12-27, the test board with the bare read-back, RP2350 master): 40 of 40 8-byte write-then-read pairs clean at 10 kHz and at 100 kHz with COMPARE = 12 (the 13-state chroma: 34 of 40 bad the same evening); COMPARE = 6 lets 1 in 10-40 frames through (the bounces last 100-200 ns); 400 kHz fails with either chroma (the bus edge with 4.7 k pull-ups, not the qualification); the master script's repeated-START read failed at first because neither chroma interrupted at a repeated START; both do since the same night (the write ends there as at a STOP, and a driver wants to refill before the read), after which every check passes at 10 and 100 kHz.
 
 ## onewire
 

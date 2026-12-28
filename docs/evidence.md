@@ -11,9 +11,10 @@ down at the end rather than papered over.
 **In one screen** (the tables below are the receipts):
 
 - **Silicon**: an 8x4 CMOS5L tile, routed and signed off (DRC, LVS, antenna 0; precheck as in [A](#a-the-silicon-flow)). 60 MHz on a typical die with +0.6 ns, 45 MHz guaranteed at the slow corner; the miss is explained path by path in A.
-- **RTL simulation**: 146 cocotb tests pass on every push, 133 of them PRISM, one per chroma plus the datapath units ([B](#b-simulation)).
+- **RTL simulation**: 148 cocotb tests pass on every push, 135 of them PRISM, one per chroma plus the datapath units ([B](#b-simulation)).
 - **Gate level**: the same tests on the submitted netlist: 119 pass, 11 white-box skips, 2 guard-less white-box FAILs, 0 logic failures ([B](#b-simulation)).
-- **Real devices**: 23 of the 50 chromas have driven real hardware from the FPGA build of the same RTL (a CAN stick, a USB thumb drive, an Ethernet switch, a Zynq JTAG port, a PS/2 mouse, a MEMS microphone, a flash chip, an OLED and more), each with numbers and a date ([C](#c-the-chromas)). 7 chromas are RTL-only.
+- **Real devices**: 23 of the 51 chromas have driven real hardware from the FPGA build of the same RTL (a CAN stick, a USB thumb drive, an Ethernet switch, a Zynq JTAG port, a PS/2 mouse, a MEMS microphone, a flash chip, an OLED and more), each with numbers and a date ([C](#c-the-chromas)). 7 chromas are RTL-only.
+- **Formal**: six SymbiYosys properties on the real RTL (both FIFOs, the CRC counter mode, the debugger halt, fracture isolation, the SRAM FIFO); two proven by k-induction, four bounded to 24-30 cycles, every cover reached, five planted bugs all caught, one real finding about halted pins ([F](#f-formal-properties)).
 - **Firmware**: NuttX drivers and shell on the chip for Ethernet, USB serial and host, PS/2, QSPI flash ([D](#d-firmware-and-drivers)).
 - **What is not proven**: 15 named gaps, from the I2C slave's open bit-shift failure to an unexplained power-grid count in the metrics ([Trust base and gaps](#trust-base-and-gaps)), and 8 places where the documents disagreed, 5 of them since fixed ([Discrepancies](#discrepancies-found-while-writing-this-ledger)).
 - **Check it yourself**: three commands, 30 minutes ([How to verify](#how-to-verify-in-30-minutes)).
@@ -91,7 +92,8 @@ reaches.  Pins, datapath use and host protocol per chroma are in
 | `spislave` | 7 | one shard | `test_spislave` | pass | RP2350 demo-board SPI0, `test/programs/spi_slave`, 20 frames per setting, 0 errors 100 kHz to 4 MHz with gaps >= 5 us; > 4 MHz and back-to-back fail by design (2026-12-25) | board-measured |
 | `spi_master` | 17 | unfractured | `test_spi_master` | pass | W25Q128 on the test board, `test/programs/spi`: 03h / 0Bh / 6Bh / EBh reads, erase, 02h / 32h programs, 739 frames 0 errors at 15 MHz; 30 MHz reads one bit late (the 2026-12-24 "30 MHz works" was of erased flash, retracted in the log); NuttX QSPI + SmartFS `fstest` (2026-12-24) | board-measured |
 | `i2c_master` | 25 | unfractured | `test_i2c_master` | pass | SSD1306 OLED, `test/programs/i2c`, 20 / 100 / 400 kHz, 271 frames 0 failures after the 1 nF came off line A (2026-12-25) | board-measured |
-| `i2c_slave` | 13 | unfractured | `test_i2c_slave` | pass | RP2350 master, `test/programs/i2c_slave`: scan, NAK and short writes right; 8-byte write-read pairs fail from read-back bounce on the unfiltered board (1 extra SCL edge per 100, 15 per 100 on SDA, measured with an edge-count chroma); waiting for a 22 pF fit (2026-12-25) | simulated-only (board attempt open, board fault) |
+| `i2c_slave` | 13 | unfractured | `test_i2c_slave` | pass | RP2350 master, `test/programs/i2c_slave`: scan, NAK and short writes right; 8-byte write-read pairs fail from read-back bounce on the unfiltered board (2 extra SCL edges per 100, 15 per 100 on SDA, measured with an edge-count chroma; a 22 pF filter made SCL 12 per 100, removed again) (2026-12-27) | simulated-only (board fault: the read-back has no hysteresis) |
+| `i2c_slave_deb` | 27 | unfractured | `test_i2c_slave_deb` (bouncing lines), `test_i2c_slave_glitch_teeth` (the 13-state chroma on them, `expect_fail`) | not yet run | RP2350 master, `test/i2c_slave_deb.hex` (2026-12-27): every check at 10 and 100 kHz (40 of 40 8-byte pairs, FIFO-empty read, repeated-START read; the 13-state chroma: 34 of 40 bad); 400 kHz fails with either chroma (the bus edge under the 4.7 k pull-ups, not the chroma) | board-measured at 10 / 100 kHz |
 | `onewire` | 16 | unfractured | `test_onewire` | pass | none | simulated-only |
 | `ws2812` | 8 | one shard | `test_ws2812`, `test_fractured` | pass | 7-LED NeoPixel Jewel, `test/programs/ws2812`, Saleae: every frame decoded right, pulse widths in the datasheet windows (2026-12-25) | board-measured |
 | `encoder` | 5 | one shard | `test_encoder`, `test_fractured` | pass | EC11 on the test board, `test/programs/encoder`, count-exact over eight revolutions; `docs/notes/encoder_board_notes.md` (2026-12-24) | board-measured |
@@ -141,8 +143,8 @@ Also exercised in CI without a chroma of their own: `test_registers`,
 `test_stew_integrity`, `test_fractured`, `test_trace` (white-box at gate
 level), `test_timer2` (white-box).
 
-**Count.**  50 chroma sources (`ls chromas/chroma_*.v`), 7 of them unit
-tests.  Board-measured rows above: 23 (uart_tx, uart_rx, spislave,
+**Count.**  51 chroma sources (`ls chromas/chroma_*.v`), 7 of them unit
+tests (i2c_slave_deb added 2026-12-27).  Board-measured rows above: 23 (uart_tx, uart_rx, spislave,
 spi_master, i2c_master, ws2812, encoder, usb_ls, usb_fs, usb_fs_host,
 usb_ls_host, eth_tx, eth_rx, can_tx, can_rx, jtag_master, ps2_host,
 ps2_host_deb, vga_px, vga_ln, adpcm, sddac2, i2s_mic).
@@ -167,6 +169,45 @@ ps2_host_deb, vga_px, vga_ln, adpcm, sddac2, i2s_mic).
 | The hardened layout is reproducible from the repository | `src/config.json` (recipe), `flow.py`, `librelane_plugin_prism_pdn.py`, `docs/hardening.md`, `docs/notes/librelane31_recipe.md` | the gds workflow (`custom_gds`) rebuilds nothing: it publishes `local_build/`; a local re-harden follows `docs/hardening.md` | the same recipe produced rs2; placement is a draw, so a re-run gives a different but equivalent layout | 2026-12-24 | inferred (bit-for-bit reproduction is not claimed) |
 
 ---
+
+## F. Formal properties
+
+`formal/` (2026-12-27): SymbiYosys 0.62 on the unmodified RTL, wrappers in
+`formal/tb/`, five mutants in `formal/mutants/` that the same properties
+must catch, a driver that exits non-zero unless every property passes its
+bound, every cover is reached and every mutant fails.  The only RTL change
+is a formal-only block of internal invariants at the end of `prism_fifo.v`
+(synthesis byte-identical, 522 cells before and after).  Run: `make -C
+formal` (19 min with -j4) or `make -C formal one ONLY=p1` (seconds); the
+table is `formal/results.md`, the semantics and assumptions `formal/README.md`.
+
+| Property | BMC | k-induction | Covers | Strength |
+|---|---|---|---|---|
+| P1 flop FIFO occupancy, full / empty / almost flags | pass, depth 40 | **proven**, depth 20 | 4 of 4 | proven under its assumptions |
+| P2 flop FIFO ordering, n-th byte in = n-th byte out | pass, depth 30 | open at depth 10 | 1 of 1 | bounded |
+| P3 CRC unit counter mode, >= compare, step table, export | pass, depth 40 | **proven**, depth 10 | 4 of 4 | proven under its assumptions |
+| P4 a halted shard freezes its state index and outputs | pass, depth 30 | open at depth 12 | 4 of 4 | bounded, and qualified (below) |
+| P5 fracture isolation, bank-B addressing | pass, depth 30 | open at depth 12 | 3 of 3 | bounded |
+| P6 SRAM FIFO byte integrity across word lanes, count, read gap | pass, depth 24 | open at depth 10 | 4 of 4 | bounded (AW 2, behavioural SRAM) |
+| m1-m5 planted bugs (row decode off by one, `full` never, > for >=, halt hold dropped, SRAM lane lost) | all FAIL as required | | | the properties have teeth |
+
+"Bounded" means the base case holds for the listed depth after reset but
+the induction step finds an unreachable state that breaks the assertion;
+closing it needs strengthening invariants that tie the wrapper's model to
+the RTL's internal state.  Assumptions that narrow the claims are listed
+per property in `formal/README.md` (reset only in cycle 0, pushes three
+clocks apart for P2, the host reading STATUS between writes for P4,
+FRAC_CFG written only while disabled for P5, no load / repush for P6).
+
+Finding F1-F3 (`p4x_halt_outputs_finding`, real RTL behaviour, reported
+not fixed): a shard halted by halt_req with an entry breakpoint armed on
+its current state re-enters the halt every clock and its pins follow the
+live outputs instead of holding; the halt snapshot register is shared by
+both shards; fractured, the snapshot is the OR of both shards' outputs.
+Debugger corner cases only; the datapath is frozen by the `exec` gate
+regardless, and a step is one clock of real execution.  The documentation
+sentence "a halted shard freezes its pins" is true except in these cases.
+P4.b is stated under the assumption that excludes them.
 
 ## Trust base and gaps
 
@@ -205,10 +246,19 @@ Tapeout mux are modelled, not measured).
    after a re-flash that stopped the microphone's clock mid-frame; not
    reproduced in three more flashes (`chroma_verification_log.md`, I2S
    section item 2).
-4. **I2C slave on the board** fails long transfers from read-back bounce on
-   the unfiltered test board (a board fault, measured at 1 and 15 extra
-   edges per 100); the chroma is unverified on hardware until a 22 pF
-   capacitor is fitted (log, I2C slave section).
+4. **I2C slave on the board** fails long transfers from read-back bounce
+   (a board fault: 1 and 15 extra edges per 100 on SCL / SDA unfiltered on
+   2026-12-25; a 22 pF on SCL made it 12 per 100 on 2026-12-27, so a slow
+   edge is the wrong fix); the chroma is unverified on hardware until the
+   read-back gets hysteresis or the sampler clock a spike filter (log, I2C
+   slave section).  The chroma-level answer, `i2c_slave_deb` (every SCL
+    edge, level and START / STOP qualified in states for COMPARE clocks),
+    passes its simulation with the bounce modelled and, on the same board
+    the same night, every check of the RP2350 master at 10 and 100 kHz (40
+    of 40 8-byte pairs, FIFO-empty read, repeated-START read).  Still open:
+    400 kHz, which fails with either chroma and is the bus edge under the
+    4.7 k pull-ups (2.2 k is the next experiment), and the 13-state chroma
+    itself, which stays board-limited.
 5. **Test-board erratum U7**: the '126's gate 3 has OE and A swapped by the
    schematic generator, so JTAG needs a wire and SWD needs its pins swapped
    in the chroma until the board is respun (log, JTAG section).
@@ -242,8 +292,10 @@ Tapeout mux are modelled, not measured).
     scratch outputs** (e.g. `peri-prism.test.xml` holds 44 cases from an
     older run); they are not tracked by git and are not evidence.  The
     evidence for the RTL suite is the CI run.
-14. **No formal properties** have been proved on the RTL yet (the first
-    SymbiYosys properties are in progress as of 2026-12-27).
+14. **Four of the six formal properties are bounded, not proven** (P2, P4,
+    P5, P6: induction open at depth 10-12, see [F](#f-formal-properties));
+    P4 is further qualified by the halted-pins finding; `prism_periph.v`
+    (the pin mux, "7 = not mine") has no property at all, nor has liveness.
 15. **`design__power_grid_violation__count 212`** in `local_build/metrics.json`
     (138 on VPWR, 74 on VGND) has no explanation in the repository's
     documents; the hardening notes only record the IR-drop report as clean.
@@ -268,10 +320,11 @@ logs, not the summaries.
    design (white-box)"; `docs/hardening.md` rs2: "PRISM suite 118 pass / 10
    white-box skips / 0 fail"; the log: `TESTS=132 PASS=119 FAIL=2 SKIP=11`.
    The log's 13 (11 SKIP + 2 unguarded FAIL) is the number.
-3. **The test count after the I2S chroma.**  *Fixed at the source 2026-12-27: README now says 133 / 146.*  README: "132 cocotb tests" and
-   "RTL suite 145 of 145"; `test_i2s_mic` was added on 2026-12-26/27, so the
-   suite now holds 133 PRISM tests (146 in all), and the gate-level log of
-   2026-12-24 predates it (its own run is `docs/notes/i2s_mic_2026-12-27/`).
+3. **The test count after the I2S chroma.**  *Fixed at the source 2026-12-27: README now says 135 / 148.*  README: "132 cocotb tests" and
+   "RTL suite 145 of 145"; `test_i2s_mic` was added on 2026-12-26/27 and
+   `test_i2c_slave_deb` + `test_i2c_slave_glitch_teeth` later that day, so the
+   suite now holds 135 PRISM tests (148 in all), and the gate-level log of
+   2026-12-24 predates them (the I2S run is `docs/notes/i2s_mic_2026-12-27/`).
 4. **"Every chroma ... at gate level."**  *Fixed at the source 2026-12-27: README now limits the claim to the chromas with pin-level tests and names the seven exceptions.*  README, Protocols the chip was not
    designed for: "every chroma in the library runs on the netlist of the
    final layout at gate level"; seven chromas (`sddac`, `sddac2`, `sdadc`,
@@ -314,7 +367,9 @@ with no `<failure>` element (about an hour on a laptop; a single test is
 test_basic.mk`, a minute or two).  `make -C chromas lint` runs the static
 check of every chroma against its compiled table; on 2026-12-27 it exits 1
 with the 20 ERROR lines of discrepancy 9 (four chromas), so the expected
-result is those lines and no others until they are fixed.  The gate-level suite is `test/gate_level/run_gl.sh` (needs
+result is those lines and no others until they are fixed.  `make -C formal one ONLY=p1` proves the flop-FIFO contract in seconds
+(`make -C formal`, 19 minutes, runs all six properties, the mutants and the
+finding and must end with `SUITE: OK`).  The gate-level suite is `test/gate_level/run_gl.sh` (needs
 `PDK_ROOT` for the IHP SRAM models and about 4.5 hours); its last committed
 result is `test/gate_level/gl_prism.log`, whose summary line reads
 `TESTS=132 PASS=119 FAIL=2 SKIP=11` with the two FAILs explained in item 1

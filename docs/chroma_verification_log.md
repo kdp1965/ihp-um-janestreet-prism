@@ -1112,6 +1112,139 @@ on the read-back (22-47 pF; 100 pF would be a 1 us lag, too slow for a
 (the I2C specification asks for 50 ns).  Decision: wait for the capacitor
 kit (2026-12-27) and start with 22 pF on line A.
 
+### 2026-12-27, 22 pF on line A
+
+With the 22 pF fitted on the SCL read-back (line A, the 1 nF's old place)
+the echo test is worse, not better.  10 kHz: the scan finds 0x42 and a
+wrong address NAKs, but every 8-byte write-then-read pair fails (the chip
+receives seven of eight bytes, 11 of 38 writes arrive as a single byte, the
+first byte read back is 0x05 for a FIFO B holding 0x02: one extra SCL edge
+shifted a 1 in, after which the slave releases SDA and the master reads
+0xFF); 100 kHz: timeouts on every pair; 400 kHz: the slave is not found.
+127 errors; the firmware's 50 ms watchdog restarted the chroma twice
+(stuck in state 1).
+
+Edge count (`EDGES=1`, `tools/i2c_pulse_rp2350.py`: the RP2350 pulses one
+line at ~100 rising edges per second for 30 s, then the other), 14 full
+2 s windows per phase, 2789 edges sent per phase:
+
+| read-back counted | its own line pulsed | the other line pulsed |
+|---|---|---|
+| SCL (line A, `ui2`, 22 pF) | 3132 counted, +12 % | 0 |
+| SDA (line B, `ui0`, no cap) | 2928 counted, +5 % | 0 |
+
+On 2026-12-25 the same measurement gave about +1 % on SCL and +15 % on
+SDA.  The capacitor made the SCL bounce twelve times worse: 10 k into 22 pF
+plus the pin is a 200-300 ns ramp through the FPGA input, and a ramp that
+slow crosses the threshold more than once.  No crosstalk in either
+direction.  One extra edge in eight SCL pulses is more than one per byte,
+which is the failure seen.  Conclusion: the slow-edge filter approach
+cannot work on this read-back; what the sampler's clock input needs is
+hysteresis (a Schmitt buffer, 74LVC1G17 or a '14, in the read-back path on
+a rev B) or a digital spike filter in the RTL (the I2C specification asks
+for 50 ns in Fast mode; a majority-of-three on the sampler's clock at
+60 MHz is 50 ns), which would be an RTL change after the promoted harden.
+Next step: remove the 22 pF (back to the 2026-12-25 floor of +1 % / +5 %)
+and decide between the two.  The chroma stays unverified on hardware.
+
+Retest the same evening with the 22 pF removed (line A bare again):
+echo test 114 errors (10 kHz 34 of 40 pairs bad, 100 kHz 34 of 40, 400 kHz
+40 of 40; the scan found 0x42 at 100 and 400 kHz, missed it once at
+10 kHz).  The chip now received 22 of 54 writes complete at 8 bytes (2 of
+38 with the cap) and the losses moved to the reads: the first two to four
+bytes come back right, then one byte shifted, then 0xFF.  Edge count: SCL
+2850 counted for 2789 sent (+2 %), SDA 3198 (+15 %), 0 crosstalk either
+way, so the 2026-12-25 floor is confirmed.  Note the SDA figure was +5 %
+in the run with the cap on SCL, so the floor itself wanders by a factor of
+three between runs: it is noise during the threshold crossing, not a fixed
+feature of the edge.  At +2 % an 8-byte frame of 72 SCL edges collects
+about 1.4 extra edges, which is why short writes pass and 8-byte ones
+fail; the chroma needs under about 0.1 %.  A larger capacitor goes the
+wrong way (a slower slope spends longer in the threshold band).  Cheap
+experiments left: a faster bus edge (1 k across the 4.7 k SCL pull-up,
+shorter wires); the real fixes are hysteresis in the read-back (rev B) or
+the RTL spike filter.
+
+### 2026-12-27, evening: chroma_i2c_slave_deb (qualified edges, simulation)
+
+A third fix, in the chroma: `chroma_i2c_slave_deb` (27 states, the pattern
+of `chroma_ps2_host_deb`).  The sampler only reports SCL edges; a Q state
+waits COMPARE clocks on count2 and looks at SCL again before the bit is
+shifted; the ACK phases wait for SCL to hold a level that long; a START or
+STOP is confirmed by SDA still moved and SCL still high COMPARE clocks
+later.  Host set-up: CFG2 0xF5ED0, CFG3 = sampler on input 2 rising with
+flag2 inverting, no shift / count, PRELOAD 7, K3 = address, K1 0xFF,
+COMPARE = the qualifying time (12 clocks recommended; 30 is the most
+400 kHz allows).  The I2cMaster model gained a bounce (`glitch=12`,
+`seed=20261227`): after every SCL and SDA transition the chip sees the old
+level again for 1..12 clocks starting 1..3 clocks after the edge, which
+is the measured bounce (up to 250 ns) at 60 MHz.  Three cocotb runs
+(`TESTCASE=... MODULE=user_peripherals.prism.test make -f test_basic.mk`):
+
+```
+test_i2c_slave_deb passed                       ** TESTS=1 PASS=1 FAIL=0 SKIP=0 **   (27-state chroma, bouncing lines, COMPARE 20; 758 bounces on SCL, 250 on SDA)
+test_i2c_slave passed                           ** TESTS=1 PASS=1 FAIL=0 SKIP=0 **   (13-state chroma, clean lines, the 8-byte write / read section added)
+test_i2c_slave_glitch_teeth passed: failed as expected (result was AssertionError)   (13-state chroma, the same bouncing lines: fails in "write 3 bytes")
+```
+
+The first draft of the new chroma failed the "another address" transaction
+with the machine parked in ADDR_WAIT: the master moves SDA for the next
+bit right after SCL falls, SCL's falling edge was still bouncing high, and
+the chip saw "SDA fell while SCL high", a START that the SDA-only check
+confirmed (SDA stays at the bit's level for the whole half period).  A
+real START keeps SCL high for tHD;STA (600 ns at 400 kHz) after SDA
+falls, a bounce is over within COMPARE: the START and STOP qualification
+now also requires SCL still high, one state more (QRESYNC_SCL) because
+four inputs do not fit one decision tree.  `chroma_check.py`: no ERROR,
+three INFO lines.  `test/i2c_slave_deb.hex` built (`make DEB=1`), the
+default `i2c_slave.hex` byte-identical.  Not yet run on the board or at
+gate level.
+
+### 2026-12-27, night: chroma_i2c_slave_deb on the board
+
+Same set-up as above (bare line A, no capacitor, 4.7 k pull-ups), the
+27-state chroma from `test/i2c_slave_deb.hex` (`make DEB=1`, COMPARE =
+QUAL_CLOCKS = 12, 200 ns):
+
+| speed | scan | 40 pairs of 8-byte write + read | read with FIFO B empty | repeated-START read |
+|---|---|---|---|---|
+| 10 kHz | 0x42 | **0 bad** (13-state chroma the same evening: 34 bad) | PASS | FAIL (0xFF) |
+| 100 kHz | 0x42 | **0 bad** (13-state: 34 bad) | PASS | FAIL (0xFF) |
+| 400 kHz | 0x42 | 40 bad, bus errors | FAIL | FAIL |
+
+Chip side: 80 of 83 writes arrived as complete 8-byte frames (the two
+single bytes are the repeated-START test's), one watchdog restart, in the
+400 kHz leg.  44 errors on the master against 114 for the 13-state chroma
+on the same board: the qualified edges remove the bounce failures.
+
+With QUAL_CLOCKS = 6 (100 ns): 4 of 40 pairs bad at 10 kHz, 1 of 40 at
+100 kHz, 400 kHz as before.  So the bounces last between 100 and 200 ns
+(longer than the 50 ns estimate in the chroma header's first draft) and
+12 clocks is the right default.
+
+The two remaining failures are not bounce:
+
+- The repeated-START read fails identically with both chromas (12/25,
+  today): both interrupt the host at a STOP or a read NAK only, so after
+  "write one byte, repeated START, read" the firmware has not refilled
+  FIFO B and the master reads 0xFF.  The cocotb test passes because it
+  preloads FIFO B before the repeated START.  Settled the same night, the
+  owner's call: a repeated START ends the write as much as a STOP does and
+  a driver (NuttX's) wants the interrupt there, so BOTH chromas now raise
+  the host interrupt in the repeated-START leg of RESYNC (one output, no
+  new state; `test_i2c_slave`, `test_i2c_slave_deb`, the teeth test and
+  `test_i2c_master` still pass).  Board again with the 27-state chroma,
+  COMPARE 12: every check PASSES at 10 kHz and at 100 kHz, the
+  repeated-START read included (`PASS repeated-START read: 5b`); 42
+  errors on the master, all of them the 400 kHz leg; chip side 80 of 83
+  writes complete at 8 bytes, one watchdog restart at 400 kHz.
+- 400 kHz fails with both chromas and both qualifying times, so it is not
+  the qualification: the bus edge with the 4.7 k pull-ups is a ramp of
+  several hundred nanoseconds that eats most of the 600 ns SCL high
+  before the chip's threshold is crossed.  Next step on the user's side:
+  2.2 k pull-ups (a second 4.7 k across J_I2C pins 2-4 and 2-3 gives
+  2.35 k), then this test again.  Open.
+
 ## SPI slave (chroma_spislave) against the demo board's RP2350
 
 Set-up: test/programs/spi_slave, an echo device: every byte is answered one
