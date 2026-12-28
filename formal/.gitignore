@@ -1,0 +1,3 @@
+# sby work directories (incl. the status.sqlite dirs) and results
+/p[0-9]*/
+/m[0-9]_*/

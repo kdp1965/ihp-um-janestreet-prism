@@ -1,0 +1,20 @@
+# p4x_halt_outputs_finding: P4 unqualified (NO_ENTRY_BP_ON_HALTED 0): expected FAIL, the trace is the finding (README.md)
+[options]
+mode bmc
+depth 30
+timeout 3600
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal -DSIM prism_latch_reg.v
+read_verilog -sv -formal -DSIM prism.v
+read_verilog -sv -formal -DSIM f_prism_halt.v
+chparam -set NO_ENTRY_BP_ON_HALTED 0 f_prism_halt
+prep -top f_prism_halt
+
+[files]
+../src/user_peripherals/prism/prism_latch_reg.v
+../src/user_peripherals/prism/prism.v
+tb/f_prism_halt.v

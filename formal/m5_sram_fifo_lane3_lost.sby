@@ -1,0 +1,20 @@
+# m5_sram_fifo_lane3_lost: MUTANT run, must FAIL (see README.md, Teeth)
+[options]
+mode bmc
+depth 24
+timeout 3600
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal prism_sram_fifo_m5.v
+read_verilog -sv -formal f_sram_fifo.v
+read_verilog -sv -formal f_sram_model.v
+prep -top f_sram_fifo
+memory_map
+
+[files]
+mutants/prism_sram_fifo_m5.v
+tb/f_sram_fifo.v
+tb/f_sram_model.v

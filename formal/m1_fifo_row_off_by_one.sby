@@ -1,0 +1,19 @@
+# m1_fifo_row_off_by_one: MUTANT run, must FAIL (see README.md, Teeth)
+[options]
+mode bmc
+depth 40
+timeout 3600
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal -DSIM prism_latch_reg.v
+read_verilog -sv -formal -DSIM prism_fifo_m1.v
+read_verilog -sv -formal -DSIM f_fifo_order.v
+prep -top f_fifo_order
+
+[files]
+../src/user_peripherals/prism/prism_latch_reg.v
+mutants/prism_fifo_m1.v
+tb/f_fifo_order.v

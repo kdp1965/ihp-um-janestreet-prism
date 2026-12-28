@@ -211,4 +211,32 @@ module prism_fifo
 
     assign head = grp_head[8*sel[AW-1:GW] +: 8];
 
+`ifdef FORMAL
+    // Formal-only internal invariants (formal/fifo_bounds.sby; the hardening
+    // flow never defines FORMAL, so nothing below is synthesized).  They tie
+    // the two occupancy counters to the pointers and to the write pipeline,
+    // which is what lets k-induction close the port-level FIFO spec in
+    // formal/tb/f_fifo_bounds.v.  All hold from reset on, in every state.
+    always @(posedge clk)
+    begin
+        if (rst_n)
+        begin
+            // neither view of the occupancy ever exceeds the depth
+            assert(wcount <= DEPTH);
+            assert(count  <= DEPTH);
+            // the reader's count lags the writer's by exactly the push in flight
+            assert(wcount - count == {{AW{1'b0}}, push_d});
+            // the writer's occupancy is the pointer difference (mod DEPTH; full = DEPTH)
+            assert(wcount[AW-1:0] == wr_ptr - rd_ptr);
+            // the write strobe pipeline: a counted push always has its row
+            // strobe (a push during flush strobes too but is counted by
+            // neither counter: the pointers restart, the row is rewritten
+            // before it can be read), and at most one bank strobes at a time
+            assert(!push_d || (wst[0] | wst[1]));
+            assert(!(wst[0] & wst[1]));
+            assert(!(wst_p1[0] & wst_p1[1]));
+        end
+    end
+`endif
+
 endmodule

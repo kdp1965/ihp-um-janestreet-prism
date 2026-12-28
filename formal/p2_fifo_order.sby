@@ -1,0 +1,40 @@
+# p2_fifo_order: see README.md
+[tasks]
+bmc
+prove
+cover
+bmc4
+cover4
+
+[options]
+bmc:   mode bmc
+bmc:   depth 30
+prove: mode prove
+prove: depth 10
+cover: mode cover
+cover: depth 24
+bmc4:  mode bmc
+bmc4:  depth 30
+cover4: mode cover
+cover4: depth 30
+timeout 3600
+
+[engines]
+bmc:   abc bmc3
+bmc4:  abc bmc3
+prove: smtbmc z3
+cover: smtbmc z3
+cover4: smtbmc z3
+
+[script]
+read_verilog -sv -formal -DSIM prism_latch_reg.v
+read_verilog -sv -formal -DSIM prism_fifo.v
+read_verilog -sv -formal -DSIM f_fifo_order.v
+bmc4: chparam -set DEPTH 4 -set AW 2 f_fifo_order
+cover4: chparam -set DEPTH 4 -set AW 2 f_fifo_order
+prep -top f_fifo_order
+
+[files]
+../src/user_peripherals/prism/prism_latch_reg.v
+../src/user_peripherals/prism/prism_fifo.v
+tb/f_fifo_order.v

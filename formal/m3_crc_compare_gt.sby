@@ -1,0 +1,17 @@
+# m3_crc_compare_gt: MUTANT run, must FAIL (see README.md, Teeth)
+[options]
+mode bmc
+depth 40
+timeout 3600
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal prism_crc_m3.v
+read_verilog -sv -formal f_crc_counter.v
+prep -top f_crc_counter
+
+[files]
+mutants/prism_crc_m3.v
+tb/f_crc_counter.v

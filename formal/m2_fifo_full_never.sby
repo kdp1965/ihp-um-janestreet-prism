@@ -1,0 +1,19 @@
+# m2_fifo_full_never: MUTANT run, must FAIL (see README.md, Teeth)
+[options]
+mode bmc
+depth 40
+timeout 3600
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal -DSIM prism_latch_reg.v
+read_verilog -sv -formal -DSIM prism_fifo_m2.v
+read_verilog -sv -formal -DSIM f_fifo_bounds.v
+prep -top f_fifo_bounds
+
+[files]
+../src/user_peripherals/prism/prism_latch_reg.v
+mutants/prism_fifo_m2.v
+tb/f_fifo_bounds.v

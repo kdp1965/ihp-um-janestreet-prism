@@ -1,0 +1,28 @@
+# p5_prism_fracture: see README.md
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc:   mode bmc
+bmc:   depth 30
+prove: mode prove
+prove: depth 12
+cover: mode cover
+cover: depth 30
+timeout 3600
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal -DSIM prism_latch_reg.v
+read_verilog -sv -formal -DSIM prism.v
+read_verilog -sv -formal -DSIM f_prism_fracture.v
+prep -top f_prism_fracture
+
+[files]
+../src/user_peripherals/prism/prism_latch_reg.v
+../src/user_peripherals/prism/prism.v
+tb/f_prism_fracture.v
